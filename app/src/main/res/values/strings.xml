@@ -12,6 +12,10 @@
     <string name="tap_to_translate">Ketuk gelembung untuk menerjemahkan</string>
     <string name="translating">Sedang menerjemahkan dialog...</string>
     <string name="no_text_found">Tidak ditemukan teks dialog di layar.</string>
+    <string name="capture_start_failed">Tangkapan layar belum bisa dimulai. Periksa izin overlay lalu coba lagi.</string>
+    <string name="capture_frame_unavailable">Layar belum bisa dibaca. Ketuk gelembung untuk mencoba lagi.</string>
+    <string name="translation_unavailable">Terjemahan belum tersedia. Periksa koneksi lalu coba lagi.</string>
+    <string name="translation_partial">Sebagian teks belum bisa diterjemahkan.</string>
     <string name="copy_text">Salin Terjemahan</string>
     <string name="copied_to_clipboard">Teks berhasil disalin ke clipboard!</string>
     <string name="close">Tutup</string>

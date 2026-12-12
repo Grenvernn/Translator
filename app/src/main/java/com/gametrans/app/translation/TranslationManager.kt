@@ -1,7 +1,6 @@
 package com.gametrans.app.translation
 
 import android.content.Context
-import com.google.gson.JsonArray
 import com.google.gson.JsonParser
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
@@ -12,18 +11,24 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
+import kotlin.coroutines.resume
 
 class TranslationManager(context: Context) {
     private val cache = TranslationCache(context)
+    private val blockRequests = Semaphore(4)
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS)
         .build()
 
     // Regex to protect game variables and formatting tags
@@ -35,7 +40,7 @@ class TranslationManager(context: Context) {
         blocks: List<GameTextBlock>,
         sourceLang: String = "ja",
         targetLang: String = "id"
-    ): List<Pair<GameTextBlock, String>> = withContext(Dispatchers.IO) {
+    ): List<Pair<GameTextBlock, String?>> = withContext(Dispatchers.IO) {
         if (blocks.isEmpty()) return@withContext emptyList()
 
         val validBlocks = blocks.filter {
@@ -48,8 +53,7 @@ class TranslationManager(context: Context) {
         coroutineScope {
             validBlocks.map { block ->
                 async {
-                    val translated = translate(block.text, sourceLang, targetLang)
-                    Pair(block, translated)
+                    blockRequests.withPermit { block to translate(block.text, sourceLang, targetLang) }
                 }
             }.awaitAll()
         }
@@ -59,7 +63,7 @@ class TranslationManager(context: Context) {
         text: String,
         sourceLang: String = "ja",
         targetLang: String = "id"
-    ): String = withContext(Dispatchers.IO) {
+    ): String? = withContext(Dispatchers.IO) {
         if (text.isBlank()) return@withContext text
 
         val trimmed = text.trim()
@@ -75,16 +79,14 @@ class TranslationManager(context: Context) {
 
         // 3. If online fails or no internet, fallback to ML Kit On-Device Translate
         if (translated == null) {
-            translated = translateOfflineMLKit(maskedText, sourceLang, targetLang)
+            translated = withTimeoutOrNull(15_000) {
+                translateOfflineMLKit(maskedText, sourceLang, targetLang)
+            }
         }
 
-        // 4. If all fail, return original
-        var finalResult = translated?.let { unmaskTags(it, tags) } ?: trimmed
-        if (targetLang == "id") {
-            finalResult = postProcessIndonesianText(finalResult)
-        }
-
-        // Save to cache
+        val result = translated?.takeIf { it.isNotBlank() } ?: return@withContext null
+        val restoredText = unmaskTags(result, tags)
+        val finalResult = if (targetLang == "id") postProcessIndonesianText(restoredText) else restoredText
         cache.put(trimmed, sourceLang, targetLang, finalResult)
 
         return@withContext finalResult
@@ -139,28 +141,29 @@ class TranslationManager(context: Context) {
                 .header("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) return null
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
 
-            val body = response.body?.string() ?: return null
-            val jsonArray = JsonParser.parseString(body).asJsonArray
-            val sentences = jsonArray.get(0).asJsonArray
+                val body = response.body?.string() ?: return null
+                val jsonArray = JsonParser.parseString(body).asJsonArray
+                val sentences = jsonArray.get(0).asJsonArray
 
-            val sb = StringBuilder()
-            for (element in sentences) {
-                val sentence = element.asJsonArray
-                if (sentence.size() > 0 && !sentence.get(0).isJsonNull) {
-                    val segment = sentence.get(0).asString
-                    if (segment.isNotBlank()) {
-                        if (sb.isNotEmpty() && !sb.endsWith(" ") && !segment.startsWith(" ")) {
-                            sb.append(" ")
+                val sb = StringBuilder()
+                for (element in sentences) {
+                    val sentence = element.asJsonArray
+                    if (sentence.size() > 0 && !sentence.get(0).isJsonNull) {
+                        val segment = sentence.get(0).asString
+                        if (segment.isNotBlank()) {
+                            if (sb.isNotEmpty() && !sb.endsWith(" ") && !segment.startsWith(" ")) {
+                                sb.append(" ")
+                            }
+                            sb.append(segment.trim())
                         }
-                        sb.append(segment.trim())
                     }
                 }
+                val res = sb.toString().trim()
+                if (res.isNotBlank()) res else null
             }
-            val res = sb.toString().trim()
-            if (res.isNotBlank()) res else null
         } catch (e: Exception) {
             null
         }
@@ -180,29 +183,33 @@ class TranslationManager(context: Context) {
                 val translator = Translation.getClient(options)
                 translator.downloadModelIfNeeded()
                     .addOnSuccessListener {
+                        if (!continuation.isActive) {
+                            translator.close()
+                            return@addOnSuccessListener
+                        }
                         translator.translate(text)
                             .addOnSuccessListener { result ->
                                 translator.close()
                                 if (continuation.isActive) {
-                                    continuation.resume(result, null)
+                                    continuation.resume(result)
                                 }
                             }
                             .addOnFailureListener {
                                 translator.close()
                                 if (continuation.isActive) {
-                                    continuation.resume(null, null)
+                                    continuation.resume(null)
                                 }
                             }
                     }
                     .addOnFailureListener {
                         translator.close()
                         if (continuation.isActive) {
-                            continuation.resume(null, null)
+                            continuation.resume(null)
                         }
                     }
             } catch (e: Exception) {
                 if (continuation.isActive) {
-                    continuation.resume(null, null)
+                    continuation.resume(null)
                 }
             }
         }

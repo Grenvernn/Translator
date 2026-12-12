@@ -3,34 +3,35 @@
     android:id="@+id/bubbleRoot"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
-    android:padding="8dp"
+    android:padding="5dp"
     android:clipChildren="false"
     android:clipToPadding="false">
 
     <!-- Glowing Cyber Orb Container -->
     <FrameLayout
         android:id="@+id/bubbleContainer"
-        android:layout_width="62dp"
-        android:layout_height="62dp"
+        android:layout_width="50dp"
+        android:layout_height="50dp"
         android:background="@drawable/bg_bubble_modern"
-        android:elevation="12dp">
+        android:elevation="6dp">
 
         <!-- Center Translate Icon -->
         <ImageView
             android:id="@+id/bubbleIcon"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:padding="13dp"
+            android:padding="11dp"
+            android:tint="#102822"
             android:src="@drawable/ic_translate_bubble"
             android:contentDescription="@string/tap_to_translate" />
 
         <!-- Loading Spinner (Indeterminate pulse when OCR/translating) -->
         <ProgressBar
             android:id="@+id/bubbleLoading"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
             android:layout_gravity="center"
-            android:indeterminateTint="#fde047"
+            android:indeterminateTint="#102822"
             android:visibility="gone" />
 
     </FrameLayout>
@@ -49,20 +50,9 @@
         android:paddingTop="2dp"
         android:paddingBottom="2dp"
         android:text="ID"
-        android:textColor="#ffffff"
+        android:textColor="#edf6f4"
         android:textSize="9sp"
         android:textStyle="bold"
-        android:elevation="14dp" />
-
-    <!-- Pulse Online Status Dot -->
-    <View
-        android:id="@+id/statusDot"
-        android:layout_width="12dp"
-        android:layout_height="12dp"
-        android:layout_gravity="top|end"
-        android:layout_marginTop="2dp"
-        android:layout_marginEnd="2dp"
-        android:background="@drawable/bg_status_online"
         android:elevation="14dp" />
 
 </FrameLayout>
