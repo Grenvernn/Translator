@@ -8,15 +8,15 @@ GameTrans menerjemahkan teks game Android ke Bahasa Indonesia tanpa perlu root. 
 
 GameTrans mendukung **Android 8.0 ke atas**. Pilih APK sesuai arsitektur perangkat.
 
-| Perangkat | GameTrans v1.0.7 |
+| Perangkat | GameTrans v1.0.8 |
 | --- | --- |
-| HP Android ARM 64-bit | [Unduh APK arm64-v8a](https://github.com/Grenvernn/Translator/releases/download/v1.0.7/GameTrans-arm64-v8a.apk) |
-| HP Android ARM 32-bit | [Unduh APK armeabi-v7a](https://github.com/Grenvernn/Translator/releases/download/v1.0.7/GameTrans-armeabi-v7a.apk) |
-| Emulator Android x86-64 | [Unduh APK x86_64](https://github.com/Grenvernn/Translator/releases/download/v1.0.7/GameTrans-x86_64.apk) |
+| HP Android ARM 64-bit | [Unduh APK arm64-v8a](https://github.com/Grenvernn/Translator/releases/download/v1.0.8/GameTrans-arm64-v8a.apk) |
+| HP Android ARM 32-bit | [Unduh APK armeabi-v7a](https://github.com/Grenvernn/Translator/releases/download/v1.0.8/GameTrans-armeabi-v7a.apk) |
+| Emulator Android x86-64 | [Unduh APK x86_64](https://github.com/Grenvernn/Translator/releases/download/v1.0.8/GameTrans-x86_64.apk) |
 
 Buka file APK di perangkat untuk memasangnya. Jika Android meminta izin, aktifkan **Izinkan dari sumber ini** untuk aplikasi yang membuka file tersebut.
 
-**Catatan pembaruan.** v1.0.7 adalah pre-release dengan APK debug. Pembaruan langsung dari v1.0.6 memerlukan APK yang ditandatangani dengan keystore lama agar data aplikasi tetap tersimpan. [Lihat semua rilis](https://github.com/Grenvernn/Translator/releases)
+**Catatan pembaruan.** APK di GitHub Releases adalah build debug. Pembaruan langsung memerlukan APK yang ditandatangani dengan keystore yang sama agar data aplikasi tetap tersimpan. [Lihat semua rilis](https://github.com/Grenvernn/Translator/releases)
 
 ## Cara pakai
 
