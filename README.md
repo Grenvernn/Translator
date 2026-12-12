@@ -1,108 +1,68 @@
-# 📱 GameTrans Android - Aplikasi Android Penerjemah Teks Game Real-time
+# GameTrans
 
-**GameTrans Android** adalah aplikasi Android native (Kotlin + Jetpack Compose) yang dirancang khusus untuk para gamer di Android. Aplikasi ini dapat menerjemahkan teks dialog game yang tidak memiliki bahasa Indonesia (seperti game JRPG, Visual Novel, Gacha Jepang/Inggris/Mandarin/Korea, atau game emulator PPSSPP/AetherSX2/Switch) secara langsung saat game sedang dimainkan!
+GameTrans menerjemahkan teks game Android ke Bahasa Indonesia tanpa perlu root. Saat dialog atau menu muncul, ketuk gelembung melayang untuk membaca dan menerjemahkan teks yang ada di layar.
 
-Aplikasi ini menggunakan sistem **Floating Bubble (Gelembung Melayang)** yang berada di sisi layar HP. Tanpa perlu keluar dari game, Anda cukup mengetuk gelembung melayang tersebut untuk membaca teks layar dan memunculkan terjemahan Bahasa Indonesia secara instan!
+**Bahasa sumber** · Jepang, Inggris, Mandarin, dan Korea
 
----
+## Unduh dan pasang
 
-## ✨ Fitur Unggulan
+GameTrans mendukung **Android 8.0 ke atas**. Pilih APK sesuai arsitektur perangkat.
 
-- **Tanpa Butuh Akses Root (No Root Required)**:
-  Menggunakan API resmi Android `MediaProjection` untuk menangkap layar game dan `SYSTEM_ALERT_WINDOW` untuk overlay jendela melayang.
-- **Gelembung Melayang Fleksibel (Draggable Floating Bubble)**:
-  Bisa digeser ke sisi mana pun pada layar HP Anda agar tidak menutupi tombol kontrol game.
-- **On-Device OCR Cepat (Google ML Kit Text Recognition)**:
-  Mengenali teks:
-  - **Jepang (Kanji, Hiragana, Katakana)**
-  - **Inggris & Bahasa Latin**
-  - **Mandarin (Aksara Hanzi)**
-  - **Korea (Hangul)**
-- **Floating HUD Subtitle (Subtitle Melayang Bergaya Game)**:
-  Menampilkan hasil terjemahan dalam kotak subtitle hitam transparan yang elegan dengan teks warna kuning kontras tinggi, sangat mudah dibaca saat bermain game.
-- **Audio Text-to-Speech (TTS)**:
-  Tombol speaker untuk mendengarkan pengucapan dialog.
-- **Tombol Salin Cepat (Copy to Clipboard)**:
-  Untuk menyalin teks terjemahan jika dibutuhkan.
-- **Sistem Cache Dialog Otomatis**:
-  Percakapan atau menu yang sering muncul berulang (seperti *Attack, Item, Quest, Yes, No*) akan langsung tampil seketika (0ms) tanpa memakan kuota internet.
+| Perangkat | GameTrans v1.0.7 |
+| --- | --- |
+| HP Android ARM 64-bit | [Unduh APK arm64-v8a](https://github.com/Grenvernn/Translator/releases/download/v1.0.7/GameTrans-arm64-v8a.apk) |
+| HP Android ARM 32-bit | [Unduh APK armeabi-v7a](https://github.com/Grenvernn/Translator/releases/download/v1.0.7/GameTrans-armeabi-v7a.apk) |
+| Emulator Android x86-64 | [Unduh APK x86_64](https://github.com/Grenvernn/Translator/releases/download/v1.0.7/GameTrans-x86_64.apk) |
 
----
+Buka file APK di perangkat untuk memasangnya. Jika Android meminta izin, aktifkan **Izinkan dari sumber ini** untuk aplikasi yang membuka file tersebut.
 
-## 🛠️ Arsitektur & Struktur Proyek
+**Catatan pembaruan.** v1.0.7 adalah pre-release dengan APK debug. Pembaruan langsung dari v1.0.6 memerlukan APK yang ditandatangani dengan keystore lama agar data aplikasi tetap tersimpan. [Lihat semua rilis](https://github.com/Grenvernn/Translator/releases)
 
-```text
-game-translator-android/
-├── app/
-│   ├── build.gradle.kts                         # Dependensi Compose, ML Kit OCR, Material 3
-│   └── src/main/
-│       ├── AndroidManifest.xml                  # Izin Overlay, Foreground Service, MediaProjection
-│       ├── java/com/gametrans/app/
-│       │   ├── MainActivity.kt                  # UI Jetpack Compose untuk konfigurasi & aktivasi
-│       │   ├── service/
-│       │   │   ├── FloatingBubbleService.kt     # Foreground Service untuk tombol gelembung melayang
-│       │   │   └── ScreenCaptureManager.kt      # MediaProjection screen capture engine
-│       │   ├── ocr/
-│       │   │   └── GameOcrManager.kt            # Google ML Kit Text Recognition (JP, EN, ZH, KO)
-│       │   ├── translation/
-│       │   │   ├── TranslationManager.kt        # Multi-engine translation (Online + Offline ML Kit)
-│       │   │   └── TranslationCache.kt          # Penyimpanan cache dialog lokal
-│       │   └── ui/theme/                        # Cyberpunk Dark Gaming Theme
-│       └── res/
-│           ├── layout/                          # Layout XML untuk gelembung dan dialog HUD
-│           │   ├── layout_floating_bubble.xml
-│           │   ├── layout_translation_dialog.xml
-│           │   └── layout_crop_overlay.xml
-│           ├── drawable/                        # Vektor ikon game, gelembung, speaker, salin
-│           └── values/                          # Strings, colors, dan themes
-├── build.gradle.kts                             # Top-level build script
-├── settings.gradle.kts                          # Module and repository settings
-├── gradle.properties
-└── README.md                                    # Petunjuk lengkap
-```
+## Cara pakai
 
----
+1. Buka **GameTrans**. Ketuk **Beri izin overlay**, lalu izinkan GameTrans tampil di atas aplikasi lain.
+2. Pilih **Bahasa game** dan mode tampilan yang diinginkan.
+3. Ketuk **Mulai gelembung** dan setujui izin tangkapan layar Android.
+4. Buka game, lalu ketuk gelembung saat dialog atau menu yang ingin diterjemahkan muncul. Geser gelembung jika menutupi kontrol game.
+5. Untuk mengakhiri sesi, buka GameTrans dan ketuk **Hentikan gelembung**.
 
-## 🚀 Cara Membuka & Membuat APK (Build APK)
+| Mode | Hasil di layar |
+| --- | --- |
+| **Di atas teks** | Terjemahan muncul di posisi teks yang terbaca. Sesuaikan latarnya lewat **Opasitas latar**, lalu ketuk layar untuk menutup overlay. |
+| **Subtitle** | Terjemahan dan teks asli muncul di panel bawah. Panel bisa digeser dan menyediakan kontrol ukuran teks, salin, serta pembacaan dengan suara. |
 
-### Build dari source
+## Cara kerja terjemahan
 
-Buka folder hasil clone di Android Studio, lalu tunggu Gradle Sync. Untuk build lewat terminal, gunakan JDK 17 dan Android SDK 34.
+- Android `MediaProjection` mengambil gambar layar saat gelembung diketuk. Google ML Kit membaca teks dari gambar di perangkat.
+- GameTrans mencoba terjemahan online terlebih dahulu dengan mengirim teks yang terbaca ke layanan Google Translate. Saat layanan online gagal, GameTrans mencoba model terjemahan ML Kit di perangkat. Pengunduhan model pertama kali memerlukan internet.
+- Hasil yang berhasil diterjemahkan disimpan di cache lokal agar teks yang sama bisa ditampilkan kembali tanpa permintaan terjemahan baru.
+
+## Build dari source
+
+Gunakan **JDK 17** dan **Android SDK 34**. Buka folder `Translator` di Android Studio dan jalankan Gradle Sync, atau build dari terminal.
 
 ```bash
 git clone https://github.com/Grenvernn/Translator.git
 cd Translator
-./gradlew assembleDebug
+bash ./gradlew assembleDebug
 ```
 
-### Pilih APK sesuai perangkat
+APK hasil build tersedia di `app/build/outputs/apk/debug/`.
 
-Hasil build ada di `app/build/outputs/apk/debug/`. Build GitHub Actions juga menyediakan ketiga file lewat artifact **GameTrans-Debug-APKs**.
-
-| Perangkat | APK hasil build lokal |
+| ABI | File hasil build |
 | --- | --- |
-| HP Android ARM 64-bit | `app-arm64-v8a-debug.apk` |
-| HP Android ARM 32-bit | `app-armeabi-v7a-debug.apk` |
-| Emulator Android x86-64 | `app-x86_64-debug.apk` |
+| `arm64-v8a` | `app-arm64-v8a-debug.apk` |
+| `armeabi-v7a` | `app-armeabi-v7a-debug.apk` |
+| `x86_64` | `app-x86_64-debug.apk` |
 
-APK juga tersedia di [GitHub Releases](https://github.com/Grenvernn/Translator/releases). Buka APK di perangkat untuk memasangnya atau gunakan `adb install <nama-file.apk>`.
+Sebagai alternatif, [GitHub Actions](https://github.com/Grenvernn/Translator/actions/workflows/build-apk.yml) menyediakan ketiganya dalam artifact **GameTrans-Debug-APKs**.
 
----
+## Struktur kode
 
-## 🎮 Panduan Menggunakan Saat Bermain Game
-
-1. **Buka Aplikasi GameTrans**:
-   - Di tampilan awal, jika muncul kartu merah peringatan izin, klik **"Beri izin overlay"** untuk mengaktifkan izin *"Display over other apps"* (Tampilkan di atas aplikasi lain).
-2. **Pilih Bahasa Game**:
-   - Pilih bahasa asal game Anda: **Jepang (JA)**, **Inggris (EN)**, **Mandarin (ZH)**, atau **Korea (KO)**.
-   - Bahasa tujuan sudah disetel otomatis ke **Bahasa Indonesia**.
-3. **Klik Tombol "Mulai Layanan Gelembung Melayang"**:
-   - Sistem Android akan memunculkan konfirmasi izin perekaman layar (*Start recording/casting*). Klik **"Start now"** / **"Mulai sekarang"**.
-   - Ikon gelembung melayang akan langsung muncul di tepi layar HP Anda.
-4. **Buka Game Anda**:
-   - Jalankan game apa saja yang ingin Anda mainkan.
-   - Anda bebas menyeret (*drag*) gelembung melayang ke posisi manapun yang nyaman dan tidak menutupi kontrol game.
-5. **Terjemahkan Dialog Game**:
-   - Saat muncul dialog percakapan atau menu yang ingin diterjemahkan, cukup **ketuk sekali ikon gelembung tersebut**.
-   - GameTrans akan memotret layar, membaca tulisan game dengan AI OCR, dan memunculkan kotak subtitle terjemahan Bahasa Indonesia di bagian bawah layar!
-   - Tekan tombol speaker untuk mendengarkan suara, atau tombol salin untuk menyalin teks.
+| Bagian | Tanggung jawab |
+| --- | --- |
+| [`MainActivity.kt`](app/src/main/java/com/gametrans/app/MainActivity.kt) | Layar pengaturan Jetpack Compose dan izin tangkapan layar |
+| [`service/`](app/src/main/java/com/gametrans/app/service) | Gelembung, overlay, dan sesi tangkapan layar |
+| [`ocr/`](app/src/main/java/com/gametrans/app/ocr) | Pengenalan dan pengelompokan teks game |
+| [`translation/`](app/src/main/java/com/gametrans/app/translation) | Terjemahan online, cadangan offline, dan cache |
+| [`res/layout/`](app/src/main/res/layout) | Layout Android untuk gelembung dan overlay |
