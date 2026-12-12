@@ -13,6 +13,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -250,7 +251,10 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
     @SuppressLint("ClickableViewAccessibility", "InflateParams")
     private fun initFloatingBubble(): Boolean {
         return try {
-            bubbleView = LayoutInflater.from(this).inflate(R.layout.layout_floating_bubble, null)
+            bubbleView = LayoutInflater.from(this).inflate(R.layout.layout_floating_bubble, null).apply {
+                findViewById<ImageView>(R.id.bubbleIcon).imageTintList =
+                    ColorStateList.valueOf(getColor(R.color.bubble_icon_tint))
+            }
 
             val layoutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -523,6 +527,7 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
         try {
             val overlayRoot = LayoutInflater.from(this).inflate(R.layout.layout_inplace_overlay, null)
             inPlaceOverlayView = overlayRoot
+            tintOverlayControls(overlayRoot, R.id.btnOverlayTts, R.id.btnSwitchToSubtitle, R.id.btnCloseOverlay)
 
             val layoutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -680,7 +685,9 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
 
             dismissTranslationDialog()
 
-            dialogView = LayoutInflater.from(this).inflate(R.layout.layout_translation_dialog, null)
+            dialogView = LayoutInflater.from(this).inflate(R.layout.layout_translation_dialog, null).also {
+                tintOverlayControls(it, R.id.btnFontSize, R.id.btnTts, R.id.btnCopy, R.id.btnClose)
+            }
 
             val layoutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -793,6 +800,11 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
         } catch (e: Exception) {
             e.printStackTrace()
         }
+    }
+
+    private fun tintOverlayControls(view: View, vararg buttonIds: Int) {
+        val tint = ColorStateList.valueOf(getColor(R.color.overlay_control_tint))
+        buttonIds.forEach { view.findViewById<ImageButton>(it).imageTintList = tint }
     }
 
     private fun dismissTranslationDialog() {
