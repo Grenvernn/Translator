@@ -7,123 +7,144 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
-import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Handler
 import android.os.Looper
 import android.util.DisplayMetrics
+import android.util.Log
 import android.view.WindowManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-class ScreenCaptureManager(private val context: Context) {
+class ScreenCaptureManager(
+    private val context: Context,
+    private val onProjectionStopped: () -> Unit
+) {
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
-    private var width: Int = 1080
-    private var height: Int = 1920
-    private var density: Int = 420
+    private val projectionCallback = object : MediaProjection.Callback() {
+        override fun onStop() {
+            release()
+            onProjectionStopped()
+        }
 
-    fun initProjection(resultCode: Int, data: Intent) {
-        try {
-            val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            val metrics = DisplayMetrics()
-            @Suppress("DEPRECATION")
-            wm.defaultDisplay.getRealMetrics(metrics)
-            width = metrics.widthPixels
-            height = metrics.heightPixels
-            density = metrics.densityDpi
-
-            val projectionManager =
-                context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            mediaProjection = projectionManager.getMediaProjection(resultCode, data)
-
-            // MANDATORY FOR ANDROID 14 (API 34): Must register callback before createVirtualDisplay
-            mediaProjection?.registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() {
-                    super.onStop()
-                    release()
-                }
-            }, Handler(Looper.getMainLooper()))
-
-            @SuppressLint("WrongConstant")
-            imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-            virtualDisplay = mediaProjection?.createVirtualDisplay(
-                "GameTransCapture",
-                width,
-                height,
-                density,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                imageReader?.surface,
-                null,
-                null
-            )
-        } catch (e: Exception) {
-            e.printStackTrace()
+        override fun onCapturedContentResize(width: Int, height: Int) {
+            resize(width, height)
         }
     }
 
-    suspend fun captureScreen(): Bitmap? = withContext(Dispatchers.Default) {
-        val reader = imageReader ?: return@withContext null
+    fun initProjection(resultCode: Int, data: Intent): Boolean {
+        return try {
+            val metrics = DisplayMetrics()
+            val windowManager = context.getSystemService(WindowManager::class.java)
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(metrics)
+            val manager = context.getSystemService(MediaProjectionManager::class.java)
+            val projection = manager.getMediaProjection(resultCode, data) ?: return false
+            mediaProjection = projection
+            projection.registerCallback(projectionCallback, Handler(Looper.getMainLooper()))
 
-        var image: Image? = null
-        // Retry loop: VirtualDisplay might need a few milliseconds to render a frame
-        for (i in 0 until 5) {
-            try {
-                image = reader.acquireLatestImage()
-            } catch (e: Exception) {
-                // ignore and retry
+            val reader = createReader(metrics.widthPixels, metrics.heightPixels)
+            imageReader = reader
+            virtualDisplay = projection.createVirtualDisplay(
+                "GameTransCapture",
+                metrics.widthPixels,
+                metrics.heightPixels,
+                metrics.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.surface,
+                null,
+                null
+            )
+            if (virtualDisplay != null) true else {
+                release()
+                false
             }
-            if (image != null) break
-            delay(40)
+        } catch (e: Exception) {
+            Log.w("GameTransCapture", "Screen capture could not start", e)
+            release()
+            false
         }
+    }
 
-        if (image == null) return@withContext null
+    fun resize(width: Int, height: Int) {
+        val display = virtualDisplay ?: return
+        val previous = imageReader ?: return
+        if (width <= 0 || height <= 0 || (width == previous.width && height == previous.height)) return
 
         try {
-            val plane = image.planes[0]
-            val buffer = plane.buffer
-            val pixelStride = plane.pixelStride
-            val rowStride = plane.rowStride
-            val rowPadding = rowStride - pixelStride * width
-
-            val bitmap = Bitmap.createBitmap(
-                width + rowPadding / pixelStride,
-                height,
-                Bitmap.Config.ARGB_8888
-            )
-            buffer.rewind()
-            bitmap.copyPixelsFromBuffer(buffer)
-
-            val cleanBitmap = if (rowPadding == 0) {
-                bitmap
-            } else {
-                val cropped = Bitmap.createBitmap(bitmap, 0, 0, width, height)
-                bitmap.recycle()
-                cropped
+            val replacement = createReader(width, height)
+            try {
+                display.resize(width, height, context.resources.displayMetrics.densityDpi)
+                display.surface = replacement.surface
+            } catch (e: Exception) {
+                replacement.close()
+                throw e
             }
-            cleanBitmap
+            imageReader = replacement
+            synchronized(previous) { previous.close() }
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w("GameTransCapture", "Screen capture could not resize", e)
+            release()
+            onProjectionStopped()
+        }
+    }
+
+    @SuppressLint("WrongConstant")
+    private fun createReader(width: Int, height: Int): ImageReader =
+        ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+
+    fun discardQueuedFrames() {
+        val reader = imageReader ?: return
+        synchronized(reader) { reader.acquireLatestImage()?.close() }
+    }
+
+    suspend fun captureScreen(): Bitmap? {
+        val reader = imageReader ?: return null
+        return withContext(Dispatchers.Default) {
+            repeat(5) {
+                try {
+                    synchronized(reader) {
+                        reader.acquireLatestImage()?.use { image ->
+                            val plane = image.planes[0]
+                            val paddedWidth = plane.rowStride / plane.pixelStride
+                            val bitmap = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
+                            try {
+                                plane.buffer.rewind()
+                                bitmap.copyPixelsFromBuffer(plane.buffer)
+                                if (paddedWidth == image.width) return@withContext bitmap
+                                return@withContext Bitmap.createBitmap(bitmap, 0, 0, image.width, image.height)
+                                    .also { bitmap.recycle() }
+                            } catch (e: Exception) {
+                                bitmap.recycle()
+                                throw e
+                            }
+                        }
+                    }
+                } catch (e: IllegalStateException) {
+                    return@withContext null
+                } catch (e: RuntimeException) {
+                    Log.w("GameTransCapture", "Could not read screen frame", e)
+                    return@withContext null
+                }
+                delay(40)
+            }
             null
-        } finally {
-            image.close()
         }
     }
 
     fun release() {
-        try {
-            virtualDisplay?.release()
-            virtualDisplay = null
-            imageReader?.close()
-            imageReader = null
-            mediaProjection?.stop()
-            mediaProjection = null
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+        val projection = mediaProjection
+        mediaProjection = null
+        projection?.unregisterCallback(projectionCallback)
+        virtualDisplay?.release()
+        virtualDisplay = null
+        imageReader?.let { reader -> synchronized(reader) { reader.close() } }
+        imageReader = null
+        projection?.stop()
     }
 }

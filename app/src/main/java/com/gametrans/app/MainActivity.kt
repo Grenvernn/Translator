@@ -3,6 +3,7 @@ package com.gametrans.app
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -12,11 +13,10 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -29,8 +29,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -39,10 +42,8 @@ import com.gametrans.app.ui.theme.*
 
 class MainActivity : ComponentActivity() {
 
-    private var isServiceRunning by mutableStateOf(false)
     private var hasOverlayPermission by mutableStateOf(false)
     private var sourceLanguage by mutableStateOf("ja")
-    private var targetLanguage by mutableStateOf("id")
     private var autoStopOnExit by mutableStateOf(true)
     private var displayMode by mutableStateOf("inplace")
     private var overlayOpacity by mutableStateOf(45)
@@ -66,9 +67,9 @@ class MainActivity : ComponentActivity() {
         overlayOpacity = prefs.getInt("overlay_opacity", 45).coerceIn(0, 100)
 
         checkPermissions()
-        isServiceRunning = FloatingBubbleService.isRunning
 
         setContent {
+            val isServiceRunning by FloatingBubbleService.isRunning.collectAsState()
             GameTransTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -120,7 +121,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         checkPermissions()
-        isServiceRunning = FloatingBubbleService.isRunning
     }
 
     override fun onDestroy() {
@@ -151,7 +151,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun toggleService() {
-        if (isServiceRunning) {
+        if (FloatingBubbleService.isRunning.value) {
             stopFloatingService()
         } else {
             if (!hasOverlayPermission) {
@@ -160,7 +160,14 @@ class MainActivity : ComponentActivity() {
             }
             val mediaProjectionManager =
                 getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            screenCaptureLauncher.launch(mediaProjectionManager.createScreenCaptureIntent())
+            val captureIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                mediaProjectionManager.createScreenCaptureIntent(
+                    MediaProjectionConfig.createConfigForDefaultDisplay()
+                )
+            } else {
+                mediaProjectionManager.createScreenCaptureIntent()
+            }
+            screenCaptureLauncher.launch(captureIntent)
         }
     }
 
@@ -168,26 +175,30 @@ class MainActivity : ComponentActivity() {
         val serviceIntent = Intent(this, FloatingBubbleService::class.java).apply {
             putExtra(FloatingBubbleService.EXTRA_RESULT_CODE, resultCode)
             putExtra(FloatingBubbleService.EXTRA_RESULT_DATA, resultData)
-            putExtra(FloatingBubbleService.EXTRA_SOURCE_LANG, sourceLanguage)
-            putExtra(FloatingBubbleService.EXTRA_TARGET_LANG, targetLanguage)
         }
 
-        ContextCompat.startForegroundService(this, serviceIntent)
-        isServiceRunning = true
-        Toast.makeText(this, "Gelembung aktif! Silakan buka game Anda.", Toast.LENGTH_SHORT).show()
+        try {
+            ContextCompat.startForegroundService(this, serviceIntent)
+        } catch (e: IllegalStateException) {
+            Toast.makeText(this, R.string.capture_start_failed, Toast.LENGTH_LONG).show()
+        } catch (e: SecurityException) {
+            Toast.makeText(this, R.string.capture_start_failed, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun stopFloatingService() {
         val serviceIntent = Intent(this, FloatingBubbleService::class.java)
         stopService(serviceIntent)
-        isServiceRunning = false
-        Toast.makeText(this, "Layanan gelembung dihentikan.", Toast.LENGTH_SHORT).show()
     }
 }
 
-data class LangItem(val code: String, val flag: String, val name: String)
+private val sourceLanguages = listOf(
+    "ja" to "Jepang",
+    "en" to "Inggris",
+    "zh" to "Mandarin",
+    "ko" to "Korea"
+)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
     isServiceRunning: Boolean,
@@ -203,393 +214,202 @@ fun MainScreen(
     onRequestOverlayPermission: () -> Unit,
     onToggleService: () -> Unit
 ) {
-    val languages = listOf(
-        LangItem("ja", "🇯🇵", "Jepang"),
-        LangItem("en", "🇺🇸", "Inggris"),
-        LangItem("zh", "🇨🇳", "Mandarin"),
-        LangItem("ko", "🇰🇷", "Korea")
-    )
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val cardShape = RoundedCornerShape(24.dp)
+    val inPlace = displayMode == "inplace"
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 20.dp),
+            .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Simple Clean Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        Column(
+            modifier = Modifier
+                .widthIn(max = 600.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(CyberBlue),
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(colors.primary),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Translate,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Icon(Icons.Default.Translate, null, tint = colors.onPrimary)
                 }
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(Modifier.width(12.dp))
                 Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "GameTrans",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFF1E293B))
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "v1.0.6",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = CyberSky
-                            )
-                        }
-                    }
-                    Text(
-                        text = "Penerjemah Layar Game Realtime",
-                        fontSize = 11.sp,
-                        color = TextMuted
-                    )
+                    Text("GameTrans", style = type.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("Penerjemah layar game", style = type.bodyMedium, color = colors.onSurfaceVariant)
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(18.dp))
-
-        // Overlay Permission Warning (Only if not granted)
-        if (!hasOverlayPermission) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF450A0A)),
-                shape = RoundedCornerShape(14.dp),
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onRequestOverlayPermission() }
+                    .clip(cardShape)
+                    .background(Brush.linearGradient(listOf(Color(0xFF1A3837), DarkSurface)))
+                    .border(1.dp, Color(0xFF355350), cardShape)
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFF87171))
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Izin Menampilkan di Atas Layar Belum Aktif",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            color = Color(0xFFFCA5A5)
-                        )
-                        Text(
-                            text = "Ketuk untuk mengaktifkan izin agar gelembung bisa muncul.",
-                            fontSize = 11.sp,
-                            color = Color(0xFFE2E8F0)
-                        )
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(14.dp))
-        }
-
-        // Hero Service Card with Start / Stop Button
-        val statusBg by animateColorAsState(
-            targetValue = if (isServiceRunning) Color(0xFF064E3B) else DarkSurface,
-            animationSpec = tween(300),
-            label = "bg"
-        )
-        val statusBorder by animateColorAsState(
-            targetValue = if (isServiceRunning) Color(0xFF10B981) else Color(0x3338BDF8),
-            animationSpec = tween(300),
-            label = "border"
-        )
-
-        Card(
-            colors = CardDefaults.cardColors(containerColor = statusBg),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, statusBorder, RoundedCornerShape(16.dp))
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(if (isServiceRunning) Color(0xFF34D399) else Color(0xFF64748B))
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+                val statusColor = if (isServiceRunning) colors.primary else colors.onSurfaceVariant
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(statusColor))
+                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (isServiceRunning) "LAYANAN MELAYANG AKTIF" else "LAYANAN NONAKTIF",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isServiceRunning) Color(0xFFA7F3D0) else Color(0xFFCBD5E1)
+                        if (isServiceRunning) "Gelembung aktif" else "Gelembung nonaktif",
+                        style = type.labelLarge,
+                        color = statusColor
                     )
                 }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Action Button
-                val buttonColor = if (isServiceRunning) Color(0xFFDC2626) else Color(0xFF059669)
+                Text(
+                    if (isServiceRunning) "Siap menerjemahkan" else "Terjemahkan saat bermain",
+                    style = type.headlineSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    if (isServiceRunning) {
+                        "Buka game dan ketuk gelembung saat dialog muncul."
+                    } else if (!hasOverlayPermission) {
+                        "Izinkan GameTrans tampil di atas game untuk menggunakan gelembung."
+                    } else {
+                        "Mulai sesi dan izinkan GameTrans mengambil tangkapan layar."
+                    },
+                    style = type.bodyMedium,
+                    color = colors.onSurfaceVariant
+                )
                 Button(
-                    onClick = onToggleService,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = buttonColor)
+                    onClick = if (isServiceRunning || hasOverlayPermission) {
+                        onToggleService
+                    } else {
+                        onRequestOverlayPermission
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = if (isServiceRunning) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = colors.surfaceVariant,
+                            contentColor = colors.onSurface
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors()
+                    }
                 ) {
                     Icon(
-                        imageVector = if (isServiceRunning) Icons.Default.Stop else Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        tint = Color.White
+                        when {
+                            isServiceRunning -> Icons.Default.Stop
+                            hasOverlayPermission -> Icons.Default.PlayArrow
+                            else -> Icons.Default.Settings
+                        },
+                        contentDescription = null
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (isServiceRunning) "HENTIKAN GELEMBUNG" else "MUNCULKAN GELEMBUNG",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
+                        when {
+                            isServiceRunning -> "Hentikan gelembung"
+                            hasOverlayPermission -> "Mulai gelembung"
+                            else -> "Beri izin overlay"
+                        }
                     )
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Language Setting (Simple Horizontal Row)
-        Card(
-            colors = CardDefaults.cardColors(containerColor = DarkSurface),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Text(
-                    text = "BAHASA ASAL GAME:",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = CyberSky
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Card(shape = cardShape, colors = CardDefaults.cardColors(containerColor = colors.surface)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    languages.forEach { item ->
-                        val isSelected = sourceLang == item.code
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSelected) CyberBlue else DarkSurfaceVariant)
-                                .clickable { onSourceLangChange(item.code) }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(item.flag, fontSize = 16.sp)
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = item.name,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) Color.White else TextMuted
-                                )
+                    Text("Bahasa game", style = type.titleMedium)
+                    Text("Terjemahan ke Bahasa Indonesia", style = type.bodyMedium, color = colors.onSurfaceVariant)
+                    Column(
+                        modifier = Modifier.selectableGroup(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        sourceLanguages.chunked(2).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { (code, name) ->
+                                    SettingOption(name, sourceLang == code, { onSourceLangChange(code) }, Modifier.weight(1f))
+                                }
                             }
                         }
                     }
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(DarkSurfaceVariant)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("🇮🇩", fontSize = 16.sp)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Diterjemahkan ke: ", fontSize = 12.sp, color = TextMuted)
-                    Text("Bahasa Indonesia", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextLight)
-                }
             }
-        }
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Simple Settings (2 Clean Toggles)
-        Card(
-            colors = CardDefaults.cardColors(containerColor = DarkSurface),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Text(
-                    text = "PENGATURAN TAMPILAN & SISTEM:",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = CyberSky
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Mode Selector: Nimpa Layar vs Kotak Subtitle
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            Card(shape = cardShape, colors = CardDefaults.cardColors(containerColor = colors.surface)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Gaya Terjemahan", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = TextLight)
-                        Text(
-                            text = if (displayMode == "inplace") "🖼️ Nimpa Transparan di Layar" else "📋 Kotak Subtitle di Bawah",
-                            fontSize = 11.sp,
-                            color = CyberSky
-                        )
-                    }
-                    Row {
-                        FilterChip(
-                            selected = displayMode == "inplace",
-                            onClick = { onDisplayModeChange("inplace") },
-                            label = { Text("Nimpa", fontSize = 11.sp) }
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        FilterChip(
-                            selected = displayMode == "subtitle",
-                            onClick = { onDisplayModeChange("subtitle") },
-                            label = { Text("Kotak", fontSize = 11.sp) }
-                        )
-                    }
-                }
-
-                // Transparansi Terjemahan ala Bubble Translate
-                if (displayMode == "inplace") {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    HorizontalDivider(color = Color(0x1AFFFFFF))
-                    Spacer(modifier = Modifier.height(10.dp))
-
+                    Text("Tampilan terjemahan", style = type.titleMedium)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        modifier = Modifier.selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Transparansi Latar", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = TextLight)
-                            Text(
-                                text = when {
-                                    overlayOpacity <= 0 -> "🪟 100% Transparan (Tanpa Kotak)"
-                                    overlayOpacity <= 55 -> "🌫️ Kaca Transparan ($overlayOpacity%)"
-                                    else -> "⬛ Kotak Gelap ($overlayOpacity%)"
-                                },
-                                fontSize = 11.sp,
-                                color = CyberSky
-                            )
-                        }
-                        Row {
-                            FilterChip(
-                                selected = overlayOpacity in 30..60,
-                                onClick = { onOverlayOpacityChange(45) },
-                                label = { Text("Kaca 45%", fontSize = 11.sp) }
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            FilterChip(
-                                selected = overlayOpacity <= 0,
-                                onClick = { onOverlayOpacityChange(0) },
-                                label = { Text("0%", fontSize = 11.sp) }
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            FilterChip(
-                                selected = overlayOpacity > 60,
-                                onClick = { onOverlayOpacityChange(85) },
-                                label = { Text("85%", fontSize = 11.sp) }
-                            )
-                        }
+                        SettingOption("Di atas teks", inPlace, { onDisplayModeChange("inplace") }, Modifier.weight(1f))
+                        SettingOption("Subtitle", !inPlace, { onDisplayModeChange("subtitle") }, Modifier.weight(1f))
                     }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Slider(
-                        value = overlayOpacity.toFloat(),
-                        onValueChange = { onOverlayOpacityChange(it.toInt()) },
-                        valueRange = 0f..100f,
-                        steps = 9,
-                        colors = SliderDefaults.colors(
-                            thumbColor = CyberSky,
-                            activeTrackColor = CyberBlue,
-                            inactiveTrackColor = Color(0x33FFFFFF)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(28.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                HorizontalDivider(color = Color(0x1AFFFFFF))
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Auto stop switch
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Tutup Saat Aplikasi Keluar", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = TextLight)
-                        Text("Gelembung otomatis berhenti saat GameTrans ditutup.", fontSize = 11.sp, color = TextMuted)
-                    }
-                    Switch(
-                        checked = autoStopOnExit,
-                        onCheckedChange = onAutoStopChange,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = CyberBlue
+                    if (inPlace) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Opasitas latar", modifier = Modifier.weight(1f), style = type.bodyMedium)
+                            Text("$overlayOpacity%", color = colors.primary, style = type.labelLarge)
+                        }
+                        Slider(
+                            value = overlayOpacity.toFloat(),
+                            onValueChange = { onOverlayOpacityChange(it.toInt()) },
+                            valueRange = 0f..100f,
+                            modifier = Modifier.fillMaxWidth()
                         )
-                    )
+                    }
+
+                    HorizontalDivider(color = colors.outlineVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Hentikan saat ditutup", style = type.titleSmall)
+                            Text(
+                                "Gelembung berhenti saat GameTrans ditutup.",
+                                style = type.bodySmall,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = autoStopOnExit, onCheckedChange = onAutoStopChange)
+                    }
                 }
             }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Simple Tip Box
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(DarkSurfaceVariant)
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("💡", fontSize = 16.sp)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "Buka game, ketuk gelembung 1x saat ada dialog. Ketuk layar di mana saja untuk menutup terjemahan.",
-                fontSize = 11.sp,
-                color = TextMuted
-            )
-        }
+@Composable
+private fun SettingOption(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(if (selected) colors.primaryContainer else colors.surfaceVariant)
+            .border(1.dp, if (selected) colors.primary else colors.outlineVariant, shape)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            textAlign = TextAlign.Center,
+            color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
+        )
     }
 }

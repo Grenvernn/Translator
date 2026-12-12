@@ -11,16 +11,15 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Top Floating Control Bar (Hidden by default for clean transparent screen ala Bubble Translate) -->
     <LinearLayout
         android:id="@+id/overlayTopBar"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="top|center_horizontal"
-        android:layout_marginTop="32dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="12dp"
+        android:layout_marginEnd="16dp"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:visibility="gone"
         android:background="@drawable/bg_overlay_top_bar"
         android:paddingStart="14dp"
         android:paddingEnd="10dp"
@@ -33,48 +32,37 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="JA ➔ ID"
-            android:textColor="#38bdf8"
+            android:textColor="#91e4cf"
             android:textSize="11sp"
             android:textStyle="bold" />
 
-        <View
-            android:layout_width="1dp"
-            android:layout_height="14dp"
-            android:layout_marginStart="8dp"
-            android:layout_marginEnd="8dp"
-            android:background="#3338bdf8" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Ketuk layar untuk menutup"
-            android:textColor="#94a3b8"
-            android:textSize="11sp" />
-
         <ImageButton
             android:id="@+id/btnOverlayTts"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:layout_marginStart="8dp"
-            android:padding="6dp"
+            android:padding="12dp"
+            android:tint="#edf6f4"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_speaker"
             android:contentDescription="Suara" />
 
         <ImageButton
             android:id="@+id/btnSwitchToSubtitle"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:padding="6dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:padding="12dp"
+            android:tint="#edf6f4"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_translate_bubble"
             android:contentDescription="Tampilkan Subtitle" />
 
         <ImageButton
             android:id="@+id/btnCloseOverlay"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:padding="6dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:padding="12dp"
+            android:tint="#edf6f4"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_close"
             android:contentDescription="Tutup" />
