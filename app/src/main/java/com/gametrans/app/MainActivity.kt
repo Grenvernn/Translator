@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
     private var hasOverlayPermission by mutableStateOf(false)
     private var sourceLanguage by mutableStateOf("ja")
     private var autoStopOnExit by mutableStateOf(true)
-    private var displayMode by mutableStateOf("inplace")
+    private var displayMode by mutableStateOf(FloatingBubbleService.DEFAULT_DISPLAY_MODE)
     private var overlayOpacity by mutableStateOf(45)
 
     private val screenCaptureLauncher = registerForActivityResult(
@@ -65,7 +65,8 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("gametrans_prefs", Context.MODE_PRIVATE)
         autoStopOnExit = prefs.getBoolean("auto_stop_on_exit", true)
         sourceLanguage = prefs.getString("source_lang", "ja") ?: "ja"
-        displayMode = prefs.getString("display_mode", "inplace") ?: "inplace"
+        displayMode = prefs.getString("display_mode", FloatingBubbleService.DEFAULT_DISPLAY_MODE)
+            ?: FloatingBubbleService.DEFAULT_DISPLAY_MODE
         overlayOpacity = prefs.getInt("overlay_opacity", 45).coerceIn(0, 100)
 
         checkPermissions()

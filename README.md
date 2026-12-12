@@ -8,11 +8,11 @@ GameTrans menerjemahkan teks game Android ke Bahasa Indonesia tanpa perlu root. 
 
 GameTrans mendukung **Android 8.0 ke atas**. Pilih APK sesuai arsitektur perangkat.
 
-| Perangkat | GameTrans v1.0.8 |
+| Perangkat | GameTrans v1.0.9 |
 | --- | --- |
-| HP Android ARM 64-bit | [Unduh APK arm64-v8a](https://github.com/Grenvernn/Translator/releases/download/v1.0.8/GameTrans-arm64-v8a.apk) |
-| HP Android ARM 32-bit | [Unduh APK armeabi-v7a](https://github.com/Grenvernn/Translator/releases/download/v1.0.8/GameTrans-armeabi-v7a.apk) |
-| Emulator Android x86-64 | [Unduh APK x86_64](https://github.com/Grenvernn/Translator/releases/download/v1.0.8/GameTrans-x86_64.apk) |
+| HP Android ARM 64-bit | [Unduh APK arm64-v8a](https://github.com/Grenvernn/Translator/releases/download/v1.0.9/GameTrans-arm64-v8a.apk) |
+| HP Android ARM 32-bit | [Unduh APK armeabi-v7a](https://github.com/Grenvernn/Translator/releases/download/v1.0.9/GameTrans-armeabi-v7a.apk) |
+| Emulator Android x86-64 | [Unduh APK x86_64](https://github.com/Grenvernn/Translator/releases/download/v1.0.9/GameTrans-x86_64.apk) |
 
 Buka file APK di perangkat untuk memasangnya. Jika Android meminta izin, aktifkan **Izinkan dari sumber ini** untuk aplikasi yang membuka file tersebut.
 
@@ -28,8 +28,8 @@ Buka file APK di perangkat untuk memasangnya. Jika Android meminta izin, aktifka
 
 | Mode | Hasil di layar |
 | --- | --- |
-| **Di atas teks** | Terjemahan muncul di posisi teks yang terbaca. Sesuaikan latarnya lewat **Opasitas latar**, lalu ketuk layar untuk menutup overlay. |
-| **Subtitle** | Terjemahan dan teks asli muncul di panel bawah. Panel bisa digeser dan menyediakan kontrol ukuran teks, salin, serta pembacaan dengan suara. |
+| **Di atas teks** | Terjemahan muncul di posisi teks yang terbaca. Sesuaikan latarnya lewat **Opasitas latar**. Jika hasil tidak muat atau akan bertabrakan, GameTrans menampilkannya di panel subtitle. |
+| **Subtitle** | Mode awal GameTrans. Hasil muncul di panel bawah yang bisa digeser dan digulir. Ketuk **Lihat teks asli** jika ingin membandingkan dengan sumber. |
 
 ## Cara kerja terjemahan
 

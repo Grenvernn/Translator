@@ -17,14 +17,13 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
-import android.text.TextUtils
-import android.text.method.ScrollingMovementMethod
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Gravity
@@ -34,15 +33,16 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnLayout
 import com.gametrans.app.MainActivity
 import com.gametrans.app.R
@@ -73,7 +73,6 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
     private var inPlaceOverlayView: View? = null
 
     private lateinit var bubbleParams: WindowManager.LayoutParams
-    private lateinit var dialogParams: WindowManager.LayoutParams
     private lateinit var removeTargetParams: WindowManager.LayoutParams
     private lateinit var inPlaceOverlayParams: WindowManager.LayoutParams
 
@@ -92,11 +91,12 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
     private val targetLang = "id"
     private var translationJob: Job? = null
     private var bubbleAnimator: ValueAnimator? = null
-    private var currentFontSizeSp = 20f
+    private var currentFontSizeSp = 18f
 
     companion object {
         private val running = MutableStateFlow(false)
         val isRunning = running.asStateFlow()
+        const val DEFAULT_DISPLAY_MODE = "subtitle"
         const val ACTION_STOP_SERVICE = "action_stop_service"
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
@@ -446,7 +446,7 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
             try {
                 val prefs = getSharedPreferences("gametrans_prefs", Context.MODE_PRIVATE)
                 sourceLang = prefs.getString("source_lang", "ja") ?: "ja"
-                val displayMode = prefs.getString("display_mode", "inplace")
+                val displayMode = prefs.getString("display_mode", DEFAULT_DISPLAY_MODE)
 
                 bubbleView?.visibility = View.INVISIBLE
                 dismissInPlaceOverlay()
@@ -470,7 +470,7 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
                     return@launch
                 }
 
-                val canPlaceText = displayMode != "subtitle" &&
+                val canPlaceText = displayMode == "inplace" &&
                     frameWidth == screenWidth && frameHeight == screenHeight
                 if (canPlaceText) {
                     val results = translationManager.translateBlocks(ocrResult.blocks, sourceLang, targetLang)
@@ -490,7 +490,7 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
                             showInPlaceOverlay(
                                 translatedBlocks,
                                 ocrResult.fullText,
-                                translatedBlocks.joinToString("\n") { it.second }
+                                translatedBlocks.joinToString("\n\n") { it.second }
                             )
                         }
                         return@launch
@@ -550,116 +550,138 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
             }
 
             val cardsContainer = overlayRoot.findViewById<FrameLayout>(R.id.overlayCardsContainer)
-            val tvLang = inPlaceOverlayView?.findViewById<TextView>(R.id.tvOverlayLang)
-            val btnTts = inPlaceOverlayView?.findViewById<ImageButton>(R.id.btnOverlayTts)
-            val btnSwitch = inPlaceOverlayView?.findViewById<ImageButton>(R.id.btnSwitchToSubtitle)
-            val btnClose = inPlaceOverlayView?.findViewById<ImageButton>(R.id.btnCloseOverlay)
+            val toolbar = overlayRoot.findViewById<View>(R.id.overlayTopBar)
+            val tvLang = overlayRoot.findViewById<TextView>(R.id.tvOverlayLang)
+            val btnTts = overlayRoot.findViewById<ImageButton>(R.id.btnOverlayTts)
+            val btnSwitch = overlayRoot.findViewById<ImageButton>(R.id.btnSwitchToSubtitle)
+            val btnClose = overlayRoot.findViewById<ImageButton>(R.id.btnCloseOverlay)
 
-            tvLang?.text = "${sourceLang.uppercase()} ➔ ${targetLang.uppercase()}"
+            tvLang.text = translationLanguagePair()
 
             // Tapping background closes the overlay so the gamer can resume playing immediately
             overlayRoot.setOnClickListener {
                 dismissInPlaceOverlay()
             }
 
-            btnSwitch?.setOnClickListener {
+            btnSwitch.setOnClickListener {
                 dismissInPlaceOverlay()
                 showTranslationDialog(fullOriginalText, fullTranslatedText)
             }
 
-            btnClose?.setOnClickListener {
+            btnClose.setOnClickListener {
                 dismissInPlaceOverlay()
             }
 
-            btnTts?.setOnClickListener {
-                val toSpeak = fullTranslatedText.ifBlank {
-                    translatedBlocks.joinToString(". ") { it.second }
-                }
-                if (toSpeak.isNotBlank()) {
-                    try {
-                        tts?.speak(toSpeak, TextToSpeech.QUEUE_FLUSH, null, "GameTransTTS")
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                    }
-                }
-            }
+            btnTts.setOnClickListener { speakTranslation(fullTranslatedText) }
 
             val opacity = getSharedPreferences("gametrans_prefs", Context.MODE_PRIVATE)
                 .getInt("overlay_opacity", 45).coerceIn(0, 100)
-            cardsContainer.doOnLayout {
-                addTranslationCards(cardsContainer, translatedBlocks, opacity)
+            overlayRoot.doOnLayout {
+                if (!addTranslationCards(cardsContainer, toolbar, translatedBlocks, opacity)) {
+                    overlayRoot.post {
+                        if (inPlaceOverlayView === overlayRoot) {
+                            dismissInPlaceOverlay()
+                            showTranslationDialog(fullOriginalText, fullTranslatedText)
+                        }
+                    }
+                }
             }
             windowManager.addView(overlayRoot, inPlaceOverlayParams)
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (e: RuntimeException) {
+            Log.w("GameTransService", "In-place translation could not be shown", e)
+            dismissInPlaceOverlay()
             showTranslationDialog(fullOriginalText, fullTranslatedText)
         }
     }
 
     private fun addTranslationCards(
         container: FrameLayout,
+        toolbar: View,
         translatedBlocks: List<Pair<GameTextBlock, String>>,
         opacity: Int
-    ) {
-        val density = resources.displayMetrics.density
-        val edge = (8 * density).toInt()
-        val verticalPadding = (4 * density).toInt()
-        val availableWidth = container.width - 2 * edge
-        val availableHeight = container.height - 2 * edge
-        if (availableWidth <= 2 * edge || availableHeight <= 2 * verticalPadding) return
+    ): Boolean {
+        val screenOrigin = IntArray(2)
+        container.getLocationOnScreen(screenOrigin)
+        val windowInsets = ViewCompat.getRootWindowInsets(container)
+            ?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        val margin = dp(8)
+        val usableArea = Rect(
+            maxOf(margin, (windowInsets?.left ?: 0) - screenOrigin[0] + margin),
+            maxOf(margin, (windowInsets?.top ?: 0) - screenOrigin[1] + margin),
+            minOf(container.width, screenWidth - (windowInsets?.right ?: 0) - screenOrigin[0]) - margin,
+            minOf(container.height, screenHeight - (windowInsets?.bottom ?: 0) - screenOrigin[1]) - margin
+        )
+        if (usableArea.width() < dp(84) || usableArea.height() < dp(44)) return false
 
-        val origin = IntArray(2)
-        container.getLocationOnScreen(origin)
-        val minWidth = (96 * density).toInt().coerceAtMost(availableWidth)
-        val minHeight = (48 * density).toInt().coerceAtMost(availableHeight)
+        val toolbarLocation = IntArray(2)
+        toolbar.getLocationOnScreen(toolbarLocation)
+        val toolbarLeft = toolbarLocation[0] - screenOrigin[0]
+        val toolbarTop = toolbarLocation[1] - screenOrigin[1]
+        val occupied = mutableListOf(
+            Rect(toolbarLeft, toolbarTop, toolbarLeft + toolbar.width, toolbarTop + toolbar.height)
+        )
+        val placements = mutableListOf<Pair<TextView, Rect>>()
+        val maximumWidth = minOf(dp(360), usableArea.width())
+        val maximumHeight = maxOf(dp(44), usableArea.height() / 3).coerceAtMost(usableArea.height())
 
-        for ((block, translation) in translatedBlocks) {
-            val rect = block.boundingBox ?: continue
-            val left = (rect.left - origin[0] - edge)
-                .coerceIn(edge, edge + availableWidth - minWidth)
-            val top = (rect.top - origin[1] - verticalPadding)
-                .coerceIn(edge, edge + availableHeight - minHeight)
-            val maxWidth = container.width - left - edge
-            val maxHeight = container.height - top - edge
-            val text = TextView(this).apply {
-                this.text = translation
-                minimumWidth = minWidth.coerceAtLeast(rect.width() + edge).coerceAtMost(maxWidth)
-                this.maxWidth = maxWidth
-                this.maxHeight = maxHeight
-                ellipsize = TextUtils.TruncateAt.END
-                setPadding(edge, verticalPadding, edge, verticalPadding)
-                setTextColor(if (opacity == 0) Color.rgb(255, 230, 163) else Color.WHITE)
-                setShadowLayer(3 * density, 0f, density, Color.BLACK)
-                setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
-                gravity = if (rect.width() / density > 170) Gravity.START else Gravity.CENTER
-                textSize = (rect.height() / density / 3).coerceIn(13f, 18f)
+        for ((block, translatedText) in translatedBlocks) {
+            val sourceBounds = Rect(block.boundingBox ?: continue)
+            sourceBounds.offset(-screenOrigin[0], -screenOrigin[1])
+            if (!Rect.intersects(usableArea, sourceBounds)) continue
+
+            val widthLimit = (sourceBounds.width() + dp(48)).coerceIn(dp(84), maximumWidth)
+            val card = TextView(this).apply {
+                text = translatedText
+                minimumWidth = (sourceBounds.width() + dp(12)).coerceIn(dp(84), widthLimit)
+                setPadding(dp(8), dp(5), dp(8), dp(5))
+                setTextColor(Color.WHITE)
+                setShadowLayer(dp(2).toFloat(), 0f, dp(1).toFloat(), Color.BLACK)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                textSize = 14f
+                includeFontPadding = false
+                setLineSpacing(dp(2).toFloat(), 1f)
+                gravity = Gravity.START
                 if (opacity > 0) {
                     background = GradientDrawable().apply {
-                        cornerRadius = 10 * density
+                        cornerRadius = dp(8).toFloat()
                         setColor(Color.argb(opacity * 255 / 100, 12, 20, 24))
                     }
                 }
                 setOnClickListener { dismissInPlaceOverlay() }
                 setOnLongClickListener {
-                    getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText("GameTrans", translation))
-                    Toast.makeText(this@FloatingBubbleService, R.string.copied_to_clipboard, Toast.LENGTH_SHORT).show()
-                    tts?.speak(translation, TextToSpeech.QUEUE_FLUSH, null, "GameTransTTS")
+                    copyTranslation(translatedText)
+                    speakTranslation(translatedText)
                     true
                 }
             }
+            card.measure(
+                View.MeasureSpec.makeMeasureSpec(widthLimit, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            if (card.measuredHeight > maximumHeight) return false
+
+            val left = (sourceBounds.left - dp(8))
+                .coerceIn(usableArea.left, usableArea.right - card.measuredWidth)
+            val top = (sourceBounds.centerY() - card.measuredHeight / 2)
+                .coerceIn(usableArea.top, usableArea.bottom - card.measuredHeight)
+            val bounds = Rect(left, top, left + card.measuredWidth, top + card.measuredHeight)
+            val paddedBounds = Rect(bounds).apply { inset(-dp(3), -dp(3)) }
+            if (occupied.any { Rect.intersects(it, paddedBounds) }) return false
+
+            placements.add(card to bounds)
+            occupied.add(bounds)
+        }
+
+        for ((card, bounds) in placements) {
             container.addView(
-                text,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.TOP or Gravity.LEFT
-                ).apply {
-                    leftMargin = left
-                    topMargin = top
+                card,
+                FrameLayout.LayoutParams(bounds.width(), bounds.height(), Gravity.TOP or Gravity.LEFT).apply {
+                    leftMargin = bounds.left
+                    topMargin = bounds.top
                 }
             )
         }
+        return placements.isNotEmpty()
     }
 
     private fun dismissInPlaceOverlay() {
@@ -676,130 +698,104 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
 
     @SuppressLint("ClickableViewAccessibility", "InflateParams")
     private fun showTranslationDialog(originalText: String, translatedText: String) {
+        dismissTranslationDialog()
         try {
-            if (dialogView != null && dialogView?.isAttachedToWindow == true) {
-                dialogView?.findViewById<TextView>(R.id.tvOriginal)?.text = originalText
-                dialogView?.findViewById<TextView>(R.id.tvTranslated)?.text = translatedText
-                return
-            }
+            val dialog = LayoutInflater.from(this).inflate(R.layout.layout_translation_dialog, null)
+            tintOverlayControls(dialog, R.id.btnFontSize, R.id.btnTts, R.id.btnCopy, R.id.btnClose)
 
-            dismissTranslationDialog()
-
-            dialogView = LayoutInflater.from(this).inflate(R.layout.layout_translation_dialog, null).also {
-                tintOverlayControls(it, R.id.btnFontSize, R.id.btnTts, R.id.btnCopy, R.id.btnClose)
-            }
-
-            val layoutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
-            }
-
-            val density = resources.displayMetrics.density
-            dialogParams = WindowManager.LayoutParams(
-                (screenWidth - (24 * density).toInt()).coerceIn(1, (640 * density).toInt()),
+            val params = WindowManager.LayoutParams(
+                (screenWidth - dp(24)).coerceIn(1, dp(560)),
                 WindowManager.LayoutParams.WRAP_CONTENT,
-                layoutFlag,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                y = (20 * density).toInt()
+                y = dp(14)
             }
 
-            val tvOriginal = dialogView?.findViewById<TextView>(R.id.tvOriginal)
-            val tvTranslated = dialogView?.findViewById<TextView>(R.id.tvTranslated)
-            val tvLangBadge = dialogView?.findViewById<TextView>(R.id.tvLangPairBadge)
+            val resultScroll = dialog.findViewById<ResultScrollView>(R.id.resultScroll)
+            resultScroll.maximumHeight = minOf(screenHeight / 2, screenHeight - dp(144))
+                .coerceAtLeast(dp(48))
 
-            tvOriginal?.apply {
-                text = originalText
-                maxHeight = screenHeight / 5
-                movementMethod = ScrollingMovementMethod.getInstance()
-            }
-            tvTranslated?.apply {
-                text = translatedText
-                textSize = currentFontSizeSp
-                maxHeight = screenHeight / 3
-                movementMethod = ScrollingMovementMethod.getInstance()
-            }
-            tvLangBadge?.text = "${sourceLang.uppercase()} ➔ ${targetLang.uppercase()}"
+            val translatedView = dialog.findViewById<TextView>(R.id.tvTranslated)
+            translatedView.text = translatedText
+            translatedView.textSize = currentFontSizeSp
+            dialog.findViewById<TextView>(R.id.tvOriginal).text = originalText
+            dialog.findViewById<TextView>(R.id.tvLangPairBadge).text = translationLanguagePair()
 
-            // Draggable Dialog Handle
-            val dragHandle = dialogView?.findViewById<View>(R.id.dialogDragHandle)
-            dragHandle?.setOnTouchListener(object : View.OnTouchListener {
-                private var initialY = 0
-                private var initialTouchY = 0f
-
-                override fun onTouch(v: View, event: MotionEvent): Boolean {
-                    when (event.action) {
-                        MotionEvent.ACTION_DOWN -> {
-                            initialY = dialogParams.y
-                            initialTouchY = event.rawY
-                            return true
-                        }
-                        MotionEvent.ACTION_MOVE -> {
-                            val dy = (initialTouchY - event.rawY).toInt()
-                            val maximumOffset = (screenHeight - (dialogView?.height ?: 0)).coerceAtLeast(0)
-                            dialogParams.y = (initialY + dy).coerceIn(0, maximumOffset)
-                            try {
-                                windowManager.updateViewLayout(dialogView, dialogParams)
-                            } catch (e: Exception) {
-                                e.printStackTrace()
-                            }
-                            return true
-                        }
-                    }
-                    return false
+            val originalSection = dialog.findViewById<View>(R.id.originalSection)
+            val toggleOriginal = dialog.findViewById<Button>(R.id.btnToggleOriginal)
+            toggleOriginal.visibility = if (originalText.isBlank()) View.INVISIBLE else View.VISIBLE
+            toggleOriginal.setOnClickListener {
+                val showOriginal = originalSection.visibility != View.VISIBLE
+                originalSection.visibility = if (showOriginal) View.VISIBLE else View.GONE
+                toggleOriginal.setText(
+                    if (showOriginal) R.string.translation_hide_original else R.string.translation_show_original
+                )
+                resultScroll.post {
+                    resultScroll.smoothScrollTo(0, if (showOriginal) originalSection.top else 0)
                 }
-            })
+            }
 
-            // Font size cycle button (18sp -> 22sp -> 26sp)
-            dialogView?.findViewById<ImageButton>(R.id.btnFontSize)?.setOnClickListener {
+            dialog.findViewById<View>(R.id.dialogDragHandle).setOnTouchListener(
+                object : View.OnTouchListener {
+                    private var initialOffset = 0
+                    private var initialTouchY = 0f
+
+                    override fun onTouch(view: View, event: MotionEvent): Boolean {
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                initialOffset = params.y
+                                initialTouchY = event.rawY
+                            }
+                            MotionEvent.ACTION_MOVE -> {
+                                val maximumOffset = (screenHeight - dialog.height - dp(16)).coerceAtLeast(0)
+                                params.y = (initialOffset + (initialTouchY - event.rawY).toInt())
+                                    .coerceIn(0, maximumOffset)
+                                if (dialog.isAttachedToWindow) windowManager.updateViewLayout(dialog, params)
+                            }
+                        }
+                        return true
+                    }
+                }
+            )
+
+            dialog.findViewById<ImageButton>(R.id.btnFontSize).setOnClickListener {
                 currentFontSizeSp = when (currentFontSizeSp) {
                     18f -> 22f
                     22f -> 26f
                     else -> 18f
                 }
-                tvTranslated?.textSize = currentFontSizeSp
-                val label = when (currentFontSizeSp) {
-                    18f -> "Ukuran: Normal"
-                    22f -> "Ukuran: Besar"
-                    else -> "Ukuran: Ekstra Besar"
-                }
-                Toast.makeText(this, label, Toast.LENGTH_SHORT).show()
+                translatedView.textSize = currentFontSizeSp
             }
+            dialog.findViewById<ImageButton>(R.id.btnClose).setOnClickListener { dismissTranslationDialog() }
+            dialog.findViewById<ImageButton>(R.id.btnCopy).setOnClickListener { copyTranslation(translatedText) }
+            dialog.findViewById<ImageButton>(R.id.btnTts).setOnClickListener { speakTranslation(translatedText) }
 
-            // Close button
-            dialogView?.findViewById<ImageButton>(R.id.btnClose)?.setOnClickListener {
-                dismissTranslationDialog()
-            }
-
-            // Copy button
-            dialogView?.findViewById<ImageButton>(R.id.btnCopy)?.setOnClickListener {
-                val textToCopy = tvTranslated?.text?.toString() ?: ""
-                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val clip = ClipData.newPlainText("GameTrans", textToCopy)
-                clipboard.setPrimaryClip(clip)
-                Toast.makeText(this, getString(R.string.copied_to_clipboard), Toast.LENGTH_SHORT).show()
-            }
-
-            // Text-to-Speech button
-            dialogView?.findViewById<ImageButton>(R.id.btnTts)?.setOnClickListener {
-                val textToSpeak = tvTranslated?.text?.toString() ?: ""
-                if (textToSpeak.isNotBlank()) {
-                    try {
-                        tts?.speak(textToSpeak, TextToSpeech.QUEUE_FLUSH, null, "GameTransTTS")
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                    }
-                }
-            }
-
-            windowManager.addView(dialogView, dialogParams)
-        } catch (e: Exception) {
-            e.printStackTrace()
+            dialogView = dialog
+            windowManager.addView(dialog, params)
+        } catch (e: RuntimeException) {
+            Log.w("GameTransService", "Subtitle could not be shown", e)
+            dismissTranslationDialog()
         }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    private fun translationLanguagePair(): String = getString(
+        R.string.translation_language_pair,
+        sourceLang.uppercase(Locale.ROOT),
+        targetLang.uppercase(Locale.ROOT)
+    )
+
+    private fun copyTranslation(text: String) {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("GameTrans", text))
+        Toast.makeText(this, R.string.copied_to_clipboard, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun speakTranslation(text: String) {
+        if (text.isNotBlank()) tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "GameTransTTS")
     }
 
     private fun tintOverlayControls(view: View, vararg buttonIds: Int) {

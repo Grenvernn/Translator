@@ -16,6 +16,14 @@
     <string name="capture_frame_unavailable">Layar belum bisa dibaca. Ketuk gelembung untuk mencoba lagi.</string>
     <string name="translation_unavailable">Terjemahan belum tersedia. Periksa koneksi lalu coba lagi.</string>
     <string name="translation_partial">Sebagian teks belum bisa diterjemahkan.</string>
+    <string name="translation_result">Terjemahan</string>
+    <string name="translation_original">Teks asli</string>
+    <string name="translation_show_original">Lihat teks asli</string>
+    <string name="translation_hide_original">Tutup teks asli</string>
+    <string name="translation_font_size">Ubah ukuran teks</string>
+    <string name="translation_speak">Bacakan terjemahan</string>
+    <string name="translation_open_subtitle">Buka subtitle</string>
+    <string name="translation_language_pair">%1$s → %2$s</string>
     <string name="copy_text">Salin Terjemahan</string>
     <string name="copied_to_clipboard">Teks berhasil disalin ke clipboard!</string>
     <string name="close">Tutup</string>
