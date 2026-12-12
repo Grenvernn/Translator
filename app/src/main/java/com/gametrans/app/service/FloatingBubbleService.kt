@@ -733,8 +733,16 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
                 toggleOriginal.setText(
                     if (showOriginal) R.string.translation_hide_original else R.string.translation_show_original
                 )
-                resultScroll.post {
-                    resultScroll.smoothScrollTo(0, if (showOriginal) originalSection.top else 0)
+                if (showOriginal) {
+                    originalSection.doOnLayout {
+                        resultScroll.post {
+                            if (originalSection.visibility == View.VISIBLE) {
+                                resultScroll.smoothScrollTo(0, originalSection.top)
+                            }
+                        }
+                    }
+                } else {
+                    resultScroll.smoothScrollTo(0, 0)
                 }
             }
 
