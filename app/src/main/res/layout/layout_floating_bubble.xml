@@ -21,7 +21,6 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:padding="11dp"
-            android:tint="#102822"
             android:src="@drawable/ic_translate_bubble"
             android:contentDescription="@string/tap_to_translate" />
 
