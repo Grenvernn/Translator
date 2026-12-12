@@ -2,6 +2,7 @@ package com.gametrans.app.service
 
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,18 +13,25 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import android.speech.tts.TextToSpeech
+import android.text.TextUtils
+import android.text.method.ScrollingMovementMethod
 import android.util.DisplayMetrics
+import android.util.Log
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
@@ -35,16 +43,21 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnLayout
 import com.gametrans.app.MainActivity
 import com.gametrans.app.R
 import com.gametrans.app.ocr.GameOcrManager
 import com.gametrans.app.ocr.GameTextBlock
 import com.gametrans.app.translation.TranslationManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -76,17 +89,17 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
 
     // Preferences / State
     private var sourceLang = "ja"
-    private var targetLang = "id"
-    private var isTranslating = false
+    private val targetLang = "id"
+    private var translationJob: Job? = null
+    private var bubbleAnimator: ValueAnimator? = null
     private var currentFontSizeSp = 20f
 
     companion object {
-        var isRunning = false
+        private val running = MutableStateFlow(false)
+        val isRunning = running.asStateFlow()
         const val ACTION_STOP_SERVICE = "action_stop_service"
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
-        const val EXTRA_SOURCE_LANG = "extra_source_lang"
-        const val EXTRA_TARGET_LANG = "extra_target_lang"
         const val CHANNEL_ID = "GameTransServiceChannel"
         const val NOTIFICATION_ID = 101
     }
@@ -95,11 +108,10 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
 
     override fun onCreate() {
         super.onCreate()
-        isRunning = true
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         updateScreenDimensions()
 
-        screenCaptureManager = ScreenCaptureManager(this)
+        screenCaptureManager = ScreenCaptureManager(this, ::stopSelf)
         ocrManager = GameOcrManager()
         translationManager = TranslationManager(this)
         try {
@@ -126,41 +138,60 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
             return START_NOT_STICKY
         }
 
-        val notification = createNotification()
-
-        // Required for Android 10+ and Android 14+ MediaProjection
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            )
+        if (running.value) return START_NOT_STICKY
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+        val resultData = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
         } else {
-            startForeground(NOTIFICATION_ID, notification)
+            @Suppress("DEPRECATION")
+            intent?.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
         }
 
-        intent?.let {
-            val resultCode = it.getIntExtra(EXTRA_RESULT_CODE, 0)
-            val resultData = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                it.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        try {
+            val notification = createNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
             } else {
-                @Suppress("DEPRECATION")
-                it.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
+                startForeground(NOTIFICATION_ID, notification)
             }
-            sourceLang = it.getStringExtra(EXTRA_SOURCE_LANG) ?: "ja"
-            targetLang = it.getStringExtra(EXTRA_TARGET_LANG) ?: "id"
-
-            if (resultCode != 0 && resultData != null) {
-                screenCaptureManager.initProjection(resultCode, resultData)
+            if (resultCode == Activity.RESULT_OK && resultData != null &&
+                Settings.canDrawOverlays(this) && screenCaptureManager.initProjection(resultCode, resultData) &&
+                initFloatingBubble()
+            ) {
+                initRemoveTarget()
+                running.value = true
+            } else {
+                showCaptureStartError()
             }
+        } catch (e: RuntimeException) {
+            Log.w("GameTransService", "Could not start overlay service", e)
+            showCaptureStartError()
         }
-
-        if (bubbleView == null) {
-            initFloatingBubble()
-            initRemoveTarget()
-        }
-
         return START_NOT_STICKY
+    }
+
+    private fun showCaptureStartError() {
+        Toast.makeText(this, R.string.capture_start_failed, Toast.LENGTH_LONG).show()
+        stopSelf()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val previousWidth = screenWidth
+        val previousHeight = screenHeight
+        updateScreenDimensions()
+        if (previousWidth == screenWidth && previousHeight == screenHeight) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            screenCaptureManager.resize(screenWidth, screenHeight)
+        }
+        translationJob?.cancel()
+        dismissInPlaceOverlay()
+        dismissTranslationDialog()
+        showRemoveTarget(false)
+        bubbleView?.let {
+            bubbleParams.y = bubbleParams.y.coerceIn(0, (screenHeight - it.height).coerceAtLeast(0))
+            snapBubbleToNearestEdge()
+        }
     }
 
     /**
@@ -218,9 +249,12 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
     }
 
     @SuppressLint("ClickableViewAccessibility", "InflateParams")
-    private fun initFloatingBubble() {
-        try {
-            bubbleView = LayoutInflater.from(this).inflate(R.layout.layout_floating_bubble, null)
+    private fun initFloatingBubble(): Boolean {
+        return try {
+            bubbleView = LayoutInflater.from(this).inflate(R.layout.layout_floating_bubble, null).apply {
+                findViewById<ImageView>(R.id.bubbleIcon).imageTintList =
+                    ColorStateList.valueOf(getColor(R.color.bubble_icon_tint))
+            }
 
             val layoutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -236,14 +270,16 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT
             ).apply {
-                gravity = Gravity.TOP or Gravity.START
-                x = 24
+                gravity = Gravity.TOP or Gravity.LEFT
+                x = (12 * resources.displayMetrics.density).toInt()
                 y = screenHeight / 3
             }
 
             val badgeLang = bubbleView?.findViewById<TextView>(R.id.badgeLang)
             badgeLang?.text = targetLang.uppercase()
 
+            bubbleView?.setOnClickListener { onBubbleTapped() }
+            val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
             bubbleView?.setOnTouchListener(object : View.OnTouchListener {
                 private var initialX = 0
                 private var initialY = 0
@@ -254,24 +290,26 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
                 override fun onTouch(v: View, event: MotionEvent): Boolean {
                     when (event.action) {
                         MotionEvent.ACTION_DOWN -> {
+                            bubbleAnimator?.cancel()
                             initialX = bubbleParams.x
                             initialY = bubbleParams.y
                             initialTouchX = event.rawX
                             initialTouchY = event.rawY
                             isMoved = false
-                            showRemoveTarget(true)
                             return true
                         }
                         MotionEvent.ACTION_MOVE -> {
                             val dx = (event.rawX - initialTouchX).toInt()
                             val dy = (event.rawY - initialTouchY).toInt()
 
-                            if (Math.abs(dx) > 12 || Math.abs(dy) > 12) {
+                            if (!isMoved && (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop)) {
                                 isMoved = true
+                                showRemoveTarget(true)
                             }
+                            if (!isMoved) return true
 
-                            bubbleParams.x = initialX + dx
-                            bubbleParams.y = initialY + dy
+                            bubbleParams.x = (initialX + dx).coerceIn(0, (screenWidth - v.width).coerceAtLeast(0))
+                            bubbleParams.y = (initialY + dy).coerceIn(0, (screenHeight - v.height).coerceAtLeast(0))
 
                             try {
                                 windowManager.updateViewLayout(bubbleView, bubbleParams)
@@ -284,20 +322,24 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
                             return true
                         }
                         MotionEvent.ACTION_UP -> {
+                            val shouldRemove = isMoved && isOverRemoveTarget(event.rawX, event.rawY)
                             showRemoveTarget(false)
-
-                            // Check if dropped into remove target
-                            if (isOverRemoveTarget(event.rawX, event.rawY)) {
+                            if (shouldRemove) {
                                 Toast.makeText(this@FloatingBubbleService, "Layanan GameTrans ditutup", Toast.LENGTH_SHORT).show()
                                 stopSelf()
                                 return true
                             }
 
                             if (!isMoved) {
-                                onBubbleTapped()
+                                v.performClick()
                             } else {
                                 snapBubbleToNearestEdge()
                             }
+                            return true
+                        }
+                        MotionEvent.ACTION_CANCEL -> {
+                            showRemoveTarget(false)
+                            snapBubbleToNearestEdge()
                             return true
                         }
                     }
@@ -306,9 +348,10 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
             })
 
             windowManager.addView(bubbleView, bubbleParams)
-        } catch (e: Exception) {
-            e.printStackTrace()
-            Toast.makeText(this, "Izin overlay belum aktif: ${e.message}", Toast.LENGTH_LONG).show()
+            true
+        } catch (e: RuntimeException) {
+            Log.w("GameTransService", "Could not show floating bubble", e)
+            false
         }
     }
 
@@ -347,10 +390,12 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun isOverRemoveTarget(rawX: Float, rawY: Float): Boolean {
-        val targetCenterX = screenWidth / 2f
-        val targetCenterY = screenHeight - 140f
-        val distance = Math.hypot((rawX - targetCenterX).toDouble(), (rawY - targetCenterY).toDouble())
-        return distance < 150
+        val target = removeTargetView?.findViewById<View>(R.id.removeTargetIcon) ?: return false
+        if (!target.isShown || target.width == 0) return false
+        val location = IntArray(2)
+        target.getLocationOnScreen(location)
+        return rawX >= location[0] && rawX <= location[0] + target.width &&
+            rawY >= location[1] && rawY <= location[1] + target.height
     }
 
     private fun checkOverRemoveTarget(rawX: Float, rawY: Float) {
@@ -362,8 +407,11 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
 
     private fun snapBubbleToNearestEdge() {
         updateScreenDimensions()
+        val width = bubbleView?.width ?: return
+        val margin = (8 * resources.displayMetrics.density).toInt()
         val currentX = bubbleParams.x
-        val targetX = if (currentX + 60 < screenWidth / 2) 20 else screenWidth - 160
+        val right = (screenWidth - width - margin).coerceAtLeast(margin)
+        val targetX = if (currentX + width / 2 < screenWidth / 2) margin else right
 
         val animator = ValueAnimator.ofInt(currentX, targetX)
         animator.interpolator = DecelerateInterpolator()
@@ -378,6 +426,8 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
                 e.printStackTrace()
             }
         }
+        bubbleAnimator?.cancel()
+        bubbleAnimator = animator
         animator.start()
     }
 
@@ -389,71 +439,77 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun onBubbleTapped() {
-        if (isTranslating) return
-        isTranslating = true
+        if (translationJob?.isActive == true) return
         setBubbleLoading(true)
 
-        serviceScope.launch {
+        translationJob = serviceScope.launch {
             try {
-                // 1. Hide bubble and previous overlays briefly to avoid capturing in screenshot
+                val prefs = getSharedPreferences("gametrans_prefs", Context.MODE_PRIVATE)
+                sourceLang = prefs.getString("source_lang", "ja") ?: "ja"
+                val displayMode = prefs.getString("display_mode", "inplace")
+
                 bubbleView?.visibility = View.INVISIBLE
                 dismissInPlaceOverlay()
                 dismissTranslationDialog()
+                screenCaptureManager.discardQueuedFrames()
                 delay(80)
 
-                // 2. Capture screen bitmap
                 val bitmap = screenCaptureManager.captureScreen()
-
-                // 3. Restore bubble visibility
                 bubbleView?.visibility = View.VISIBLE
-
                 if (bitmap == null) {
-                    Toast.makeText(this@FloatingBubbleService, "Menunggu frame layar game...", Toast.LENGTH_SHORT).show()
-                    isTranslating = false
-                    setBubbleLoading(false)
+                    Toast.makeText(this@FloatingBubbleService, R.string.capture_frame_unavailable, Toast.LENGTH_SHORT).show()
                     return@launch
                 }
 
-                // 4. Run OCR
                 val ocrResult = ocrManager.recognizeText(bitmap, sourceLang)
-                if (ocrResult.fullText.isBlank() || ocrResult.blocks.isEmpty()) {
-                    Toast.makeText(this@FloatingBubbleService, getString(R.string.no_text_found), Toast.LENGTH_SHORT).show()
-                    isTranslating = false
-                    setBubbleLoading(false)
+                val frameWidth = bitmap.width
+                val frameHeight = bitmap.height
+                bitmap.recycle()
+                if (ocrResult.fullText.isBlank()) {
+                    Toast.makeText(this@FloatingBubbleService, R.string.no_text_found, Toast.LENGTH_SHORT).show()
                     return@launch
                 }
 
-                val prefs = getSharedPreferences("gametrans_prefs", Context.MODE_PRIVATE)
-                val displayMode = prefs.getString("display_mode", "inplace") ?: "inplace"
-
-                if (displayMode == "subtitle") {
-                    showTranslationDialog(ocrResult.fullText, getString(R.string.translating))
-                    val translated = translationManager.translate(
-                        text = ocrResult.fullText,
-                        sourceLang = sourceLang,
-                        targetLang = targetLang
-                    )
-                    showTranslationDialog(ocrResult.fullText, translated)
-                } else {
-                    // In-Place Mode: Nimpa teks asli langsung di atas layar game!
-                    val translatedBlocks = translationManager.translateBlocks(
-                        blocks = ocrResult.blocks,
-                        sourceLang = sourceLang,
-                        targetLang = targetLang
-                    )
-                    val fullTranslated = translatedBlocks.joinToString("\n") { it.second }
-                    showInPlaceOverlay(
-                        translatedBlocks = translatedBlocks,
-                        fullOriginalText = ocrResult.fullText,
-                        fullTranslatedText = fullTranslated
-                    )
+                val canPlaceText = displayMode != "subtitle" &&
+                    frameWidth == screenWidth && frameHeight == screenHeight
+                if (canPlaceText) {
+                    val results = translationManager.translateBlocks(ocrResult.blocks, sourceLang, targetLang)
+                    if (results.isNotEmpty()) {
+                        val translatedBlocks = results.mapNotNull { (block, translated) ->
+                            translated?.let { block to it }
+                        }
+                        if (translatedBlocks.size < results.size) {
+                            val message = if (translatedBlocks.isEmpty()) {
+                                R.string.translation_unavailable
+                            } else {
+                                R.string.translation_partial
+                            }
+                            Toast.makeText(this@FloatingBubbleService, message, Toast.LENGTH_SHORT).show()
+                        }
+                        if (translatedBlocks.isNotEmpty()) {
+                            showInPlaceOverlay(
+                                translatedBlocks,
+                                ocrResult.fullText,
+                                translatedBlocks.joinToString("\n") { it.second }
+                            )
+                        }
+                        return@launch
+                    }
                 }
 
-            } catch (e: Exception) {
-                e.printStackTrace()
-                Toast.makeText(this@FloatingBubbleService, "Gagal menerjemahkan: ${e.message}", Toast.LENGTH_SHORT).show()
+                val translated = translationManager.translate(ocrResult.fullText, sourceLang, targetLang)
+                if (translated == null) {
+                    Toast.makeText(this@FloatingBubbleService, R.string.translation_unavailable, Toast.LENGTH_SHORT).show()
+                } else {
+                    showTranslationDialog(ocrResult.fullText, translated)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RuntimeException) {
+                Log.w("GameTransService", "Translation failed", e)
+                Toast.makeText(this@FloatingBubbleService, R.string.translation_unavailable, Toast.LENGTH_SHORT).show()
             } finally {
-                isTranslating = false
+                bubbleView?.visibility = View.VISIBLE
                 setBubbleLoading(false)
             }
         }
@@ -469,7 +525,9 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
         dismissTranslationDialog()
 
         try {
-            inPlaceOverlayView = LayoutInflater.from(this).inflate(R.layout.layout_inplace_overlay, null)
+            val overlayRoot = LayoutInflater.from(this).inflate(R.layout.layout_inplace_overlay, null)
+            inPlaceOverlayView = overlayRoot
+            tintOverlayControls(overlayRoot, R.id.btnOverlayTts, R.id.btnSwitchToSubtitle, R.id.btnCloseOverlay)
 
             val layoutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -485,14 +543,13 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             ).apply {
-                gravity = Gravity.TOP or Gravity.START
+                gravity = Gravity.TOP or Gravity.LEFT
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 }
             }
 
-            val overlayRoot = inPlaceOverlayView?.findViewById<FrameLayout>(R.id.overlayRoot)
-            val cardsContainer = inPlaceOverlayView?.findViewById<FrameLayout>(R.id.overlayCardsContainer)
+            val cardsContainer = overlayRoot.findViewById<FrameLayout>(R.id.overlayCardsContainer)
             val tvLang = inPlaceOverlayView?.findViewById<TextView>(R.id.tvOverlayLang)
             val btnTts = inPlaceOverlayView?.findViewById<ImageButton>(R.id.btnOverlayTts)
             val btnSwitch = inPlaceOverlayView?.findViewById<ImageButton>(R.id.btnSwitchToSubtitle)
@@ -501,7 +558,7 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
             tvLang?.text = "${sourceLang.uppercase()} ➔ ${targetLang.uppercase()}"
 
             // Tapping background closes the overlay so the gamer can resume playing immediately
-            overlayRoot?.setOnClickListener {
+            overlayRoot.setOnClickListener {
                 dismissInPlaceOverlay()
             }
 
@@ -527,110 +584,81 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
                 }
             }
 
-            val density = resources.displayMetrics.density
-            val curMetrics = resources.displayMetrics
-            val curWidth = curMetrics.widthPixels
-            val curHeight = curMetrics.heightPixels
-
-            val prefs = getSharedPreferences("gametrans_prefs", Context.MODE_PRIVATE)
-            val overlayOpacity = prefs.getInt("overlay_opacity", 45).coerceIn(0, 100)
-
-            for (pair in translatedBlocks) {
-                val block = pair.first
-                val translated = pair.second
-                val rect = block.boundingBox ?: continue
-                if (translated.isBlank()) continue
-
-                val isWideDialogue = (rect.width() / density) > 170
-
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    if (overlayOpacity <= 0) {
-                        // 100% Fully Transparent - No background card (like Bubble Translate Video Subtitle mode)
-                        background = null
-                        elevation = 0f
-                    } else {
-                        // Translucent glass pill (like Bubble Translate Manga / Game mode)
-                        val alpha = (overlayOpacity * 255 / 100).coerceIn(0, 255)
-                        val bgColor = Color.argb(alpha, 15, 23, 42) // Slate dark glass with user's selected opacity
-                        val pillShape = GradientDrawable().apply {
-                            shape = GradientDrawable.RECTANGLE
-                            cornerRadius = 8 * density
-                            setColor(bgColor)
-                        }
-                        background = pillShape
-                        elevation = if (overlayOpacity > 20) 6 * density else 0f
-                    }
-                    val padH = (8 * density).toInt()
-                    val padV = (4 * density).toInt()
-                    setPadding(padH, padV, padH, padV)
-                    setOnClickListener {
-                        dismissInPlaceOverlay()
-                    }
-                    setOnLongClickListener {
-                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        val clip = ClipData.newPlainText("GameTrans", translated)
-                        clipboard.setPrimaryClip(clip)
-                        Toast.makeText(this@FloatingBubbleService, "Teks disalin: $translated", Toast.LENGTH_SHORT).show()
-                        try {
-                            tts?.speak(translated, TextToSpeech.QUEUE_FLUSH, null, "GameTransTTS")
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
-                        true
-                    }
-                }
-
-                // Available width on screen (dynamically adapted for portrait and landscape)
-                val marginStart = (rect.left - (4 * density).toInt()).coerceIn(8, curWidth - 80)
-                val maxAllowedWidth = (curWidth - marginStart - 12).coerceAtLeast((100 * density).toInt())
-                val targetMinWidth = Math.min(rect.width() + (8 * density).toInt(), maxAllowedWidth)
-
-                val tv = TextView(this).apply {
-                    text = translated
-                    if (overlayOpacity <= 0) {
-                        setTextColor(Color.parseColor("#FDE047")) // Bright yellow for zero-bg mode
-                        setShadowLayer(8f, 0f, 2f, Color.BLACK)
-                    } else {
-                        setTextColor(Color.WHITE) // Crisp pure white like Bubble Translate
-                        setShadowLayer(6f, 0f, 2f, Color.BLACK)
-                    }
-                    setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD))
-                    gravity = if (isWideDialogue) Gravity.START or Gravity.CENTER_VERTICAL else Gravity.CENTER
-                    maxWidth = maxAllowedWidth - (16 * density).toInt()
-                    setLineSpacing(2.5f * density, 1.15f)
-
-                    val heightDp = rect.height() / density
-                    textSize = when {
-                        heightDp >= 65 -> 15.5f
-                        heightDp >= 42 -> 14f
-                        heightDp >= 26 -> 13f
-                        else -> 11.5f
-                    }
-                }
-                card.addView(tv)
-
-                card.minimumWidth = targetMinWidth
-                card.minimumHeight = rect.height().coerceAtLeast((22 * density).toInt())
-
-                val marginTop = (rect.top - (2 * density).toInt()).coerceIn(8, curHeight - 40)
-
-                val lp = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    leftMargin = marginStart
-                    topMargin = marginTop
-                }
-
-                cardsContainer?.addView(card, lp)
+            val opacity = getSharedPreferences("gametrans_prefs", Context.MODE_PRIVATE)
+                .getInt("overlay_opacity", 45).coerceIn(0, 100)
+            cardsContainer.doOnLayout {
+                addTranslationCards(cardsContainer, translatedBlocks, opacity)
             }
-
-            windowManager.addView(inPlaceOverlayView, inPlaceOverlayParams)
-
+            windowManager.addView(overlayRoot, inPlaceOverlayParams)
         } catch (e: Exception) {
             e.printStackTrace()
             showTranslationDialog(fullOriginalText, fullTranslatedText)
+        }
+    }
+
+    private fun addTranslationCards(
+        container: FrameLayout,
+        translatedBlocks: List<Pair<GameTextBlock, String>>,
+        opacity: Int
+    ) {
+        val density = resources.displayMetrics.density
+        val edge = (8 * density).toInt()
+        val verticalPadding = (4 * density).toInt()
+        val availableWidth = container.width - 2 * edge
+        val availableHeight = container.height - 2 * edge
+        if (availableWidth <= 2 * edge || availableHeight <= 2 * verticalPadding) return
+
+        val origin = IntArray(2)
+        container.getLocationOnScreen(origin)
+        val minWidth = (96 * density).toInt().coerceAtMost(availableWidth)
+        val minHeight = (48 * density).toInt().coerceAtMost(availableHeight)
+
+        for ((block, translation) in translatedBlocks) {
+            val rect = block.boundingBox ?: continue
+            val left = (rect.left - origin[0] - edge)
+                .coerceIn(edge, edge + availableWidth - minWidth)
+            val top = (rect.top - origin[1] - verticalPadding)
+                .coerceIn(edge, edge + availableHeight - minHeight)
+            val maxWidth = container.width - left - edge
+            val maxHeight = container.height - top - edge
+            val text = TextView(this).apply {
+                this.text = translation
+                minimumWidth = minWidth.coerceAtLeast(rect.width() + edge).coerceAtMost(maxWidth)
+                this.maxWidth = maxWidth
+                this.maxHeight = maxHeight
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(edge, verticalPadding, edge, verticalPadding)
+                setTextColor(if (opacity == 0) Color.rgb(255, 230, 163) else Color.WHITE)
+                setShadowLayer(3 * density, 0f, density, Color.BLACK)
+                setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+                gravity = if (rect.width() / density > 170) Gravity.START else Gravity.CENTER
+                textSize = (rect.height() / density / 3).coerceIn(13f, 18f)
+                if (opacity > 0) {
+                    background = GradientDrawable().apply {
+                        cornerRadius = 10 * density
+                        setColor(Color.argb(opacity * 255 / 100, 12, 20, 24))
+                    }
+                }
+                setOnClickListener { dismissInPlaceOverlay() }
+                setOnLongClickListener {
+                    getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("GameTrans", translation))
+                    Toast.makeText(this@FloatingBubbleService, R.string.copied_to_clipboard, Toast.LENGTH_SHORT).show()
+                    tts?.speak(translation, TextToSpeech.QUEUE_FLUSH, null, "GameTransTTS")
+                    true
+                }
+            }
+            container.addView(
+                text,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP or Gravity.LEFT
+                ).apply {
+                    leftMargin = left
+                    topMargin = top
+                }
+            )
         }
     }
 
@@ -657,7 +685,9 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
 
             dismissTranslationDialog()
 
-            dialogView = LayoutInflater.from(this).inflate(R.layout.layout_translation_dialog, null)
+            dialogView = LayoutInflater.from(this).inflate(R.layout.layout_translation_dialog, null).also {
+                tintOverlayControls(it, R.id.btnFontSize, R.id.btnTts, R.id.btnCopy, R.id.btnClose)
+            }
 
             val layoutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -666,24 +696,33 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
                 WindowManager.LayoutParams.TYPE_PHONE
             }
 
+            val density = resources.displayMetrics.density
             dialogParams = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
+                (screenWidth - (24 * density).toInt()).coerceIn(1, (640 * density).toInt()),
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 layoutFlag,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                y = 100
+                y = (20 * density).toInt()
             }
 
             val tvOriginal = dialogView?.findViewById<TextView>(R.id.tvOriginal)
             val tvTranslated = dialogView?.findViewById<TextView>(R.id.tvTranslated)
             val tvLangBadge = dialogView?.findViewById<TextView>(R.id.tvLangPairBadge)
 
-            tvOriginal?.text = originalText
-            tvTranslated?.text = translatedText
-            tvTranslated?.textSize = currentFontSizeSp
+            tvOriginal?.apply {
+                text = originalText
+                maxHeight = screenHeight / 5
+                movementMethod = ScrollingMovementMethod.getInstance()
+            }
+            tvTranslated?.apply {
+                text = translatedText
+                textSize = currentFontSizeSp
+                maxHeight = screenHeight / 3
+                movementMethod = ScrollingMovementMethod.getInstance()
+            }
             tvLangBadge?.text = "${sourceLang.uppercase()} ➔ ${targetLang.uppercase()}"
 
             // Draggable Dialog Handle
@@ -701,7 +740,8 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
                         }
                         MotionEvent.ACTION_MOVE -> {
                             val dy = (initialTouchY - event.rawY).toInt()
-                            dialogParams.y = Math.max(20, Math.min(initialY + dy, screenHeight - 300))
+                            val maximumOffset = (screenHeight - (dialogView?.height ?: 0)).coerceAtLeast(0)
+                            dialogParams.y = (initialY + dy).coerceIn(0, maximumOffset)
                             try {
                                 windowManager.updateViewLayout(dialogView, dialogParams)
                             } catch (e: Exception) {
@@ -762,6 +802,11 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun tintOverlayControls(view: View, vararg buttonIds: Int) {
+        val tint = ColorStateList.valueOf(getColor(R.color.overlay_control_tint))
+        buttonIds.forEach { view.findViewById<ImageButton>(it).imageTintList = tint }
+    }
+
     private fun dismissTranslationDialog() {
         try {
             if (dialogView != null && dialogView?.isAttachedToWindow == true) {
@@ -786,7 +831,8 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         super.onDestroy()
-        isRunning = false
+        running.value = false
+        bubbleAnimator?.cancel()
         serviceScope.cancel()
         dismissInPlaceOverlay()
         dismissTranslationDialog()

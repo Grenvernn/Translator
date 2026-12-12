@@ -65,48 +65,40 @@ game-translator-android/
 
 ## 🚀 Cara Membuka & Membuat APK (Build APK)
 
-### Langkah 1: Buka di Android Studio
-1. Buka aplikasi **Android Studio** di komputer/laptop Anda.
-2. Pilih menu **File** -> **Open...**
-3. Cari dan pilih folder:
-   `/home/xin/.gemini/antigravity/scratch/game-translator-android`
-4. Tunggu beberapa saat hingga Android Studio selesai melakukan **Gradle Sync**.
+### Build dari source
 
-### Langkah 2: Build APK Langsung
-- **Cara Otomatis via Android Studio:**
-  1. Klik menu **Build** di toolbar atas.
-  2. Pilih **Build Bundle(s) / APK(s)** -> **Build APK(s)**.
-  3. Setelah selesai, klik link pop-up **"locate"** untuk membuka folder tempat file `app-debug.apk` berada.
+Buka folder hasil clone di Android Studio, lalu tunggu Gradle Sync. Untuk build lewat terminal, gunakan JDK 17 dan Android SDK 34.
 
-- **Cara via Command Line / Terminal:**
-  Jalankan perintah ini di terminal:
-  ```bash
-  cd /home/xin/.gemini/antigravity/scratch/game-translator-android
-  ./gradlew assembleDebug
-  ```
-  File APK siap pakai akan otomatis dibuat di:
-  `app/build/outputs/apk/debug/app-debug.apk`
+```bash
+git clone https://github.com/Grenvernn/Translator.git
+cd Translator
+./gradlew assembleDebug
+```
 
----
+### Pilih APK sesuai perangkat
 
-## 📲 Cara Memasang (Install) di HP Android
+Hasil build ada di `app/build/outputs/apk/debug/`. Build GitHub Actions juga menyediakan ketiga file lewat artifact **GameTrans-Debug-APKs**.
 
-1. Pindahkan file `app-debug.apk` ke HP Android Anda (bisa lewat kabel USB, Google Drive, WhatsApp, atau via ADB: `adb install app-debug.apk`).
-2. Di HP Android Anda, buka file manager dan ketuk file `app-debug.apk` untuk menginstalnya.
-   *(Jika muncul peringatan "Install unknown apps", pilih Izinkan / Allow).*
+| Perangkat | APK hasil build lokal |
+| --- | --- |
+| HP Android ARM 64-bit | `app-arm64-v8a-debug.apk` |
+| HP Android ARM 32-bit | `app-armeabi-v7a-debug.apk` |
+| Emulator Android x86-64 | `app-x86_64-debug.apk` |
+
+APK juga tersedia di [GitHub Releases](https://github.com/Grenvernn/Translator/releases). Buka APK di perangkat untuk memasangnya atau gunakan `adb install <nama-file.apk>`.
 
 ---
 
 ## 🎮 Panduan Menggunakan Saat Bermain Game
 
 1. **Buka Aplikasi GameTrans**:
-   - Di tampilan awal, jika muncul kartu merah peringatan izin, klik **"Beri Izin"** untuk mengaktifkan izin *"Display over other apps"* (Tampilkan di atas aplikasi lain).
+   - Di tampilan awal, jika muncul kartu merah peringatan izin, klik **"Beri izin overlay"** untuk mengaktifkan izin *"Display over other apps"* (Tampilkan di atas aplikasi lain).
 2. **Pilih Bahasa Game**:
    - Pilih bahasa asal game Anda: **Jepang (JA)**, **Inggris (EN)**, **Mandarin (ZH)**, atau **Korea (KO)**.
    - Bahasa tujuan sudah disetel otomatis ke **Bahasa Indonesia**.
 3. **Klik Tombol "Mulai Layanan Gelembung Melayang"**:
    - Sistem Android akan memunculkan konfirmasi izin perekaman layar (*Start recording/casting*). Klik **"Start now"** / **"Mulai sekarang"**.
-   - Ikon gelembung biru melayang akan langsung muncul di tepi layar HP Anda.
+   - Ikon gelembung melayang akan langsung muncul di tepi layar HP Anda.
 4. **Buka Game Anda**:
    - Jalankan game apa saja yang ingin Anda mainkan.
    - Anda bebas menyeret (*drag*) gelembung melayang ke posisi manapun yang nyaman dan tidak menutupi kontrol game.

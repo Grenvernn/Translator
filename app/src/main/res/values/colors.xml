@@ -12,4 +12,6 @@
     <color name="hud_background">#d905070d</color>
     <color name="hud_border">#4038bdf8</color>
     <color name="crop_border">#10b981</color>
+    <color name="bubble_icon_tint">#102822</color>
+    <color name="overlay_control_tint">#edf6f4</color>
 </resources>
